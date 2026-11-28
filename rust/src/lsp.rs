@@ -176,6 +176,9 @@ impl Client {
             .stdout(Stdio::piped())
             .stderr(log.try_clone().map_err(cannot)?)
             .process_group(0);
+        if spec.sealed {
+            crate::seal::apply_allowlisted_env(&mut cmd);
+        }
         sys::set_env(&mut cmd, &spec.env);
         let mut child = cmd.spawn().map_err(cannot)?;
         let group = child.id() as i32;

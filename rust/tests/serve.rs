@@ -805,6 +805,32 @@ fn get_callers_possible_callers_without_spread_wings_reports_unchecked() {
     assert_eq!(srv.close_and_wait(), 0);
 }
 
+#[test]
+fn repo_overview_missing_repo_root_returns_error_and_keeps_server_alive() {
+    let (mut srv, repo_copy) = Server::start("overview-missing-root", true);
+    srv.rpc(
+        "initialize",
+        Some(json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "serve-test", "version": "0"}
+        })),
+    );
+    srv.notify("notifications/initialized");
+
+    // Delete the recorded repo root on disk after the map was already loaded.
+    fs::remove_dir_all(&repo_copy).unwrap();
+
+    let (is_error, text) = srv.call_tool_raw("repo_overview", json!({}));
+    assert!(is_error, "expected tool error when repo root is missing, got: {text}");
+    assert!(text.contains("missing") || text.contains("not a directory"), "{text}");
+
+    // Follow-up MCP call on the same server must still succeed.
+    let info = srv.call_tool("index_info", json!({}));
+    assert_eq!(info["files"], "8", "{info}");
+    assert_eq!(srv.close_and_wait(), 0);
+}
+
 // End-to-end Spread-Wings tools against real bin/spread-wings and bin/eggshell.
 #[test]
 #[ignore = "requires bin/eggshell and bin/spread-wings not present in this scratch copy"]

@@ -208,9 +208,11 @@ pub(crate) fn list_maps(maps: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
 
 // Files changed since the map's SCIP run, or added since.
 fn stale_count(db: &Db, fresh: &Fresh) -> i64 {
-    let fs = db.prepare_or_die(b"SELECT file FROM files");
+    let Ok(fs) = db.prepare(b"SELECT file FROM files") else {
+        return 0;
+    };
     let mut n: i64 = 0;
-    while fs.step_checked() {
+    while matches!(fs.step(), Ok(true)) {
         let f = fs.col_text(0);
         if fresh.is_stale(&f) {
             n += 1;
@@ -250,7 +252,10 @@ pub(crate) fn select_open(
     let mut built_report = Vec::new();
     if db_path.is_empty() {
         if !build {
-            let dir = map_dir_for(maps, &abs, &mut map_error);
+            if maps.is_empty() {
+            return Err(b"no maps directory configured".to_vec());
+        }
+        let dir = map_dir_for(maps, &abs, &mut map_error);
             if !map_error.is_empty() {
                 return Err(map_error);
             }
@@ -264,6 +269,9 @@ pub(crate) fn select_open(
                 b"' or call use_repo without build:false",
             ]
             .concat());
+        }
+        if maps.is_empty() {
+            return Err(b"no maps directory configured".to_vec());
         }
         let dir = map_dir_for(maps, &abs, &mut map_error);
         if !map_error.is_empty() {
