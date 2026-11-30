@@ -89,10 +89,13 @@ plan (docs/superpowers/plans/), and the lead checks it outside the swarm.
    each on his word.
 3. **`swan serve` in Rust, the tools that read first** (find, references,
    callers with `possible_callers`, overview, diagnostics, what_broke).
-   The suite's 58 checks of the server speak to it over its protocol: try
-   them against the Rust server as its judge before writing a new one.
+   **Done** on branch `rust-serve` (STATUS.md, 2026-11-27T13:07Z and 13:35Z): all 28 tools, the
+   edit tools and `live: true` forwarded to the Goose server (the owner's decision A); every suite
+   that starts a server gives the Goose server's result; RustRover agrees on relate (20 questions).
+   Not judged: cobra (its Go dependencies are fetched only for a trusted repo; the owner's call).
 4. The server that stays running and is told of edits ("The work, in
-   order", item 2).
+   order", item 2). **Done** on branch `rust-serve-live` (STATUS.md,
+   2026-11-27T15:07Z); Java, Kotlin and C# live diagnostics still Goose's.
 5. The tools that edit and check.
 6. Ship it: the installer packages the Rust program; the Goose one goes
    when the suite passes against the Rust one.
