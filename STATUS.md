@@ -3626,6 +3626,12 @@ Checked:
 - `tests/verify_gate.sh`: 9/9 real Firecracker microVM cases passed in 52.8 s (including unbypassable host `--offline` egress after `sudo -n ip route del blackhole default`).
 - Scratch copy of `relate` (`swan-warm-relate-48b4e94bff63`, `--offline --no-cache`): planted type error in `relate/relate-error/src/lib.rs` failed in 19 s (22 s total, `guest_free_disk_gb: 10.16`, `unjudged: []`); reverted clean tree passed exit 0 (694 s).
 
+## 2026-12-01T21:28Z: omp `agent_end` verify-before-stop extension (`P2-2`)
+
+Added `integrations/omp/verify-before-stop.ts` (`createVerifyBeforeStop` + default `ExtensionAPI` export) and `tests/test_omp_verify_extension.ts`:
+- Delegates `agent_end` (`!event.willContinue`, `ctx.agent?.kind === "main"`, `SWAN_VERIFY_HOOK !== "off"`) to `scripts/hooks/verify-before-stop.py` and sends `[swan-verify] <reason>` via `pi.sendUserMessage` when `decision === "block"`.
+- Checked: `bun test ./tests/test_omp_verify_extension.ts` 4/4 passed (20 clean-repo invocations ~313 ms total, p95 `< 100 ms`). Live `bun -e` run against `scripts/hooks/verify-before-stop.py` + `scripts/swan-verify` on a disposable `fixtures/tiny-rs` copy with planted type error sent 1 `[swan-verify]` message naming `cargo check: src/lib.rs` and deduplicated the second `agent_end`.
+
 ## 2026-12-01T21:31Z: `swan-space` Schema v2, manifest delegation, and host egress (`P2-3`)
 
 Added `spaces/schema/profile.schema.json`, upgraded `spaces/profiles/{dev-firecracker,re-qemu}.json` to `schema_version: 2`, and updated `scripts/swan-space` (`tests/test_swan_space.py`):

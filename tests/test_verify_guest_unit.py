@@ -30,6 +30,25 @@ class TestVerifyGuestUnit(unittest.TestCase):
             self.assertIn("a", pkg_check)
             self.assertNotIn("--all-features", pkg_check)
 
+            whole_all = verify_guest.steps_for("rust", tree, packages=[], all_features=True)
+            whole_all_check = dict((name, cmd) for name, cmd, *_ in whole_all)["cargo check"]
+            self.assertIn("--all-features", whole_all_check)
+            self.assertNotIn("--workspace", whole_all_check)
+
+    def test_rust_workspace_all_features_without_default_members(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            tree = Path(d)
+            (tree / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/a"]\n', encoding="utf-8")
+            steps = verify_guest.steps_for("rust", tree, packages=[], all_features=True)
+            check_cmd = dict((name, cmd) for name, cmd, *_ in steps)["cargo check"]
+            self.assertIn("--workspace", check_cmd)
+            self.assertIn("--all-features", check_cmd)
+
+    def test_base_cache_matches_checks_all_features(self) -> None:
+        cached = {"packages": [], "langs": ["rust"], "all_features": False}
+        self.assertTrue(verify_guest.base_cache_matches(cached, [], ["rust"], False))
+        self.assertFalse(verify_guest.base_cache_matches(cached, [], ["rust"], True))
+
     def test_cargo_env_disables_debug_and_incremental(self) -> None:
         env = verify_guest.configure_cargo_env({})
         self.assertEqual(env["CARGO_PROFILE_DEV_DEBUG"], "0")

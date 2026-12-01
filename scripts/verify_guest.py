@@ -204,11 +204,13 @@ def steps_for(lang: str, tree: Path, packages: list[str] = (), all_features: boo
         # A workspace's crates can need features the others do not (relate tests each crate on its own), so only the
         # crates the change touches are built and tested. Omit --workspace when default-members is defined.
         if packages:
-            scope = [a for p in packages for a in ("-p", p)] + (["--all-features"] if all_features else [])
+            scope = [a for p in packages for a in ("-p", p)]
         elif has_default_members(tree):
             scope = []
         else:
             scope = ["--workspace"]
+        if all_features:
+            scope = [*scope, "--all-features"]
         return [("cargo check", ["cargo", "check", *scope, "--all-targets", "--message-format=json"], rust_check, False),
                 ("cargo test", ["cargo", "test", *scope, "--no-fail-fast"], rust_test, True)]
     if lang == "go":
@@ -300,6 +302,15 @@ def judge(tree: Path, langs: list[str], timeout: int, packages: list[str] = (), 
     return result
 
 
+def base_cache_matches(base_r: dict | None, packages: list[str], langs: list[str], all_features: bool) -> bool:
+    return (
+        base_r is not None
+        and base_r.get("packages", []) == packages
+        and base_r.get("langs", []) == langs
+        and bool(base_r.get("all_features", False)) == bool(all_features)
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("base")
@@ -339,10 +350,11 @@ def main() -> int:
         return 2
     packages = rust_packages(head, changed) if "rust" in langs else []
     base_r = json.loads(Path(skip_base).read_text()) if skip_base else None
-    if base_r is None or base_r.get("packages", []) != packages or base_r.get("langs", []) != langs:
+    if not base_cache_matches(base_r, packages, langs, ns.cargo_all_features):
         base_r = judge(base, langs, timeout, packages, offline=offline, all_features=ns.cargo_all_features)
     base_r["packages"] = packages
     base_r["langs"] = langs
+    base_r["all_features"] = bool(ns.cargo_all_features)
     # Both trees share one cargo target folder, and cargo decides what to rebuild by file times: so every head file
     # is made newer than the base build just finished. Without it a type error passed (2026-11-27). Dependencies,
     # fingerprinted by content, stay compiled.
