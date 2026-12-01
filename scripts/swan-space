@@ -44,7 +44,7 @@ LOCKFILES = [
     "requirements.txt",
 ]
 
-SECRET_EXCLUDES = [
+EXCLUDED_PATTERNS = [
     ".git",
     ".gitmodules",
     ".env",
@@ -162,7 +162,7 @@ def lockfile_hash(repo: Path) -> str:
 def is_excluded(rel_path: str) -> bool:
     parts = Path(rel_path).parts
     name = parts[-1] if parts else ""
-    for pat in SECRET_EXCLUDES:
+    for pat in EXCLUDED_PATTERNS:
         if pat in parts:
             return True
         if name == pat:
@@ -593,7 +593,7 @@ def cmd_warm(args: argparse.Namespace) -> int:
             "base_checkpoint": base_checkpoint,
             "lockfile_hash": lhash,
             "checkpoint": checkpoint,
-            "excluded_patterns": SECRET_EXCLUDES,
+            "excluded_patterns": list(EXCLUDED_PATTERNS),
             "commands": steps,
         }
         if args.json:
