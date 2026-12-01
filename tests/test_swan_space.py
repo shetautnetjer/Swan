@@ -6,6 +6,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -24,29 +25,50 @@ def load_swan_space():
 
 
 class TestSwanSpace(unittest.TestCase):
-    def run_space(self, *args: str) -> subprocess.CompletedProcess:
+    def run_space(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(
             [str(SWAN_SPACE), *args],
             capture_output=True,
             text=True,
+            env=env,
         )
 
     def test_doctor_json_and_human(self) -> None:
-        r_json = self.run_space("doctor", "--json")
-        self.assertEqual(r_json.returncode, 0, r_json.stderr)
-        data = json.loads(r_json.stdout)
-        self.assertIn("cua", data)
-        self.assertIn("kvm", data)
-        self.assertIn("qemu", data)
-        self.assertIn("checkpoints", data)
-        self.assertIn("disk", data)
-        self.assertIn("dev-firecracker", data["profiles"])
-        self.assertIn("re-qemu", data["profiles"])
+        with tempfile.TemporaryDirectory() as tmp:
+            stub_bin = Path(tmp) / "bin"
+            stub_bin.mkdir()
+            cua_stub = stub_bin / "cua"
+            cua_stub.write_text("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"cua 0.27.7\"; exit 0; fi\nexit 0\n", encoding="utf-8")
+            cua_stub.chmod(0o755)
+            env = {**os.environ, "HOME": tmp, "PATH": f"{stub_bin}:{os.environ.get('PATH', '')}"}
+            r_json = self.run_space("doctor", "--json", env=env)
+            self.assertEqual(r_json.returncode, 0, r_json.stderr)
+            data = json.loads(r_json.stdout)
+            self.assertTrue(data["cua"]["installed"])
+            self.assertEqual(data["cua"]["version"], "cua 0.27.7")
+            self.assertIn("kvm", data)
+            self.assertIn("qemu", data)
+            self.assertIn("checkpoints", data)
+            self.assertIn("disk", data)
+            self.assertIn("dev-firecracker", data["profiles"])
+            self.assertIn("re-qemu", data["profiles"])
 
-        r_human = self.run_space("doctor")
-        self.assertEqual(r_human.returncode, 0, r_human.stderr)
-        self.assertIn("cua:", r_human.stdout)
-        self.assertIn("qemu:", r_human.stdout)
+            r_human = self.run_space("doctor", env=env)
+            self.assertEqual(r_human.returncode, 0, r_human.stderr)
+            self.assertIn("cua:", r_human.stdout)
+            self.assertIn("qemu:", r_human.stdout)
+
+    def test_doctor_reports_missing_cua(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_bin = Path(tmp) / "bin"
+            empty_bin.mkdir()
+            (empty_bin / "python3").symlink_to(sys.executable)
+            env = {**os.environ, "HOME": tmp, "PATH": str(empty_bin)}
+            r_json = self.run_space("doctor", "--json", env=env)
+            self.assertEqual(r_json.returncode, 1, r_json.stderr)
+            data = json.loads(r_json.stdout)
+            self.assertFalse(data["cua"]["installed"])
+            self.assertFalse(data["ok"])
 
     def test_build_profile_dry_run_firecracker_and_qemu(self) -> None:
         r_fc = self.run_space("build-profile", "dev-firecracker", "--dry-run", "--json")
