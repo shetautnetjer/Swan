@@ -126,23 +126,30 @@ PY
   done
   find "$src/.tools/goose-home/pkg" -path '*tree-sitter*' -iname 'LICENSE*' -type f 2>/dev/null | while read -r f; do
     cp "$f" "$lic/$(echo "${f#$src/.tools/goose-home/pkg/}" | tr '/' '_')"; done
-  # The native flattener ships when it was built; its compiled-in Rust crates
-  # (rayon and what it pulls in) bring their own license files.
-  local flatten_args=()
-  if [ -f "$src/bin/swan-flatten" ]; then
-    flatten_args=(--flatten "$src/bin/swan-flatten")
-    ( cd "$src/native/swan-flatten" && cargo metadata --offline --locked --format-version 1 2>/dev/null ) \
+  # Compiled-in Rust crates for swan-flatten and Spread-Wings bring their own
+  # license files.
+  collect_rust_licenses() {
+    local crate_dir="$1" label="$2"
+    ( cd "$crate_dir" && cargo metadata --offline --locked --format-version 1 2>/dev/null ) \
       | python3 -c '
 import json, os, shutil, sys
 lic = sys.argv[1]
 for p in json.load(sys.stdin)["packages"]:
     if p["source"] is None:
-        continue  # swan-flatten itself
+        continue  # local crate itself
     d = os.path.dirname(p["manifest_path"])
     for f in sorted(os.listdir(d)):
         if f.upper().startswith(("LICENSE", "COPYING", "NOTICE")) and os.path.isfile(os.path.join(d, f)):
             shutil.copyfile(os.path.join(d, f), os.path.join(lic, "rust-%s-%s-%s" % (p["name"], p["version"], f)))
-' "$lic" || say "warning: could not collect Rust crate licenses for swan-flatten"
+' "$lic" || say "warning: could not collect Rust crate licenses for $label"
+  }
+  if [ -f "$src/bin/spread-wings" ] && [ -f "$src/wings/Cargo.toml" ]; then
+    collect_rust_licenses "$src/wings" "spread-wings"
+  fi
+  local flatten_args=()
+  if [ -f "$src/bin/swan-flatten" ]; then
+    flatten_args=(--flatten "$src/bin/swan-flatten")
+    collect_rust_licenses "$src/native/swan-flatten" "swan-flatten"
     say "swan-flatten built; the package ships the native flattener"
   else
     say "warning: swan-flatten was not built (no cargo); this package uses tools/scip-flatten.ts"
