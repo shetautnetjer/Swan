@@ -184,7 +184,16 @@ pub fn set_env<E: AsRef<[u8]>>(c: &mut std::process::Command, env: &[E]) {
 /// for with wait_any. A program that cannot be started is said in the log
 /// in the words swan_spawn's child says it, and Err is the exit code that
 /// child ends with.
+#[allow(dead_code)]
 pub fn spawn_job(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], log: &[u8]) -> Result<i64, i32> {
+    spawn_job_inner(argv, cwd, env, log, false)
+}
+
+pub fn spawn_job_scrubbed(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], log: &[u8]) -> Result<i64, i32> {
+    spawn_job_inner(argv, cwd, env, log, true)
+}
+
+fn spawn_job_inner(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], log: &[u8], scrub: bool) -> Result<i64, i32> {
     use std::io::Write;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -206,6 +215,9 @@ pub fn spawn_job(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], log: &[u8]) -> Resul
         }
         if !cwd.is_empty() {
             c.current_dir(path(cwd));
+        }
+        if scrub {
+            crate::seal::apply_allowlisted_env(&mut c);
         }
         set_env(&mut c, env);
         match c.spawn() {
@@ -446,6 +458,14 @@ pub fn run_capture(argv: &[&[u8]], cwd: &[u8], timeout_ms: u64) -> Option<(i32, 
 /// its exit, even when it exits and a child of it keeps the output open
 /// (native/swan_sys.c, swan_run).
 pub fn run(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], timeout_ms: i64, out: &mut Vec<u8>, err: &mut Vec<u8>) -> i32 {
+    run_inner(argv, cwd, env, timeout_ms, out, err, false)
+}
+
+pub fn run_scrubbed(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], timeout_ms: i64, out: &mut Vec<u8>, err: &mut Vec<u8>) -> i32 {
+    run_inner(argv, cwd, env, timeout_ms, out, err, true)
+}
+
+fn run_inner(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], timeout_ms: i64, out: &mut Vec<u8>, err: &mut Vec<u8>, scrub: bool) -> i32 {
     use std::os::unix::io::AsRawFd;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Command, Stdio};
@@ -478,6 +498,9 @@ pub fn run(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], timeout_ms: i64, out: &mut
         c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
         if !cwd.is_empty() {
             c.current_dir(path(cwd));
+        }
+        if scrub {
+            crate::seal::apply_allowlisted_env(&mut c);
         }
         set_env(&mut c, env);
         match c.spawn() {

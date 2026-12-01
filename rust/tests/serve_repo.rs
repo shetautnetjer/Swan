@@ -1004,3 +1004,63 @@ fn find_map_prefers_longest_matching_root() {
     assert_eq!(pick_outer["built"], false, "{pick_outer}");
     assert_eq!(srv.close_and_wait(), 0);
 }
+
+#[test]
+fn use_repo_on_read_only_data_dir_returns_tool_error_and_keeps_server_alive() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let data = TempDir::new("swan-maps-ro-");
+    let work = TempDir::new("swan-ro-repo-");
+    let repo = work.path().join("shader_app");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("shade.wgsl"), "@vertex fn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }\n").unwrap();
+    let repo_real = repo.canonicalize().unwrap();
+
+    // Make the data directory read-only so creating a new map dir inside it fails.
+    fs::set_permissions(data.path(), fs::Permissions::from_mode(0o555)).unwrap();
+
+    let mut srv = Server::start_maps_initialized(data.path(), false);
+    let (is_error, text) = srv.call_tool_raw("use_repo", json!({"path": repo_real.to_str().unwrap()}));
+    assert!(is_error, "expected tool error for read-only data dir, got: {text}");
+    assert!(!text.is_empty(), "expected non-empty error message");
+
+    // Follow-up MCP call on the same server must still succeed.
+    let info = srv.call_tool("index_info", json!({}));
+    assert!(info["maps"].is_array(), "expected maps array after error, got: {info}");
+    assert_eq!(srv.close_and_wait(), 0);
+
+    // Restore write permission so TempDir::drop can clean up.
+    let _ = fs::set_permissions(data.path(), fs::Permissions::from_mode(0o755));
+}
+
+#[test]
+fn swan_data_dir_env_is_respected_by_serve() {
+    let data = TempDir::new("swan-data-dir-env-");
+    let tiny_ts = fixture_path("fixtures/tiny-ts");
+    install_tiny_ts_map(data.path(), "tiny-ts", &tiny_ts);
+
+    let mut cmd = Command::new(common::swan_beside_tools());
+    cmd.arg("serve")
+        .current_dir(repo_root())
+        .env("SWAN_DATA_DIR", data.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn swan serve");
+    let stdin = child.stdin.take().unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut srv = Server {
+        child,
+        stdin: Some(stdin),
+        stdout,
+        next_id: 1,
+    };
+    srv.initialize();
+    srv.notify("notifications/initialized");
+
+    let info = srv.call_tool("index_info", json!({}));
+    let maps = info["maps"].as_array().expect("maps array");
+    assert_eq!(maps.len(), 1, "{info}");
+    assert_eq!(maps[0]["name"], "tiny-ts", "{info}");
+    assert_eq!(srv.close_and_wait(), 0);
+}

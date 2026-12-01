@@ -25,6 +25,14 @@ use crate::wings::wings_bin;
 // with the reason in `why`.
 pub fn survey_run(repo: &[u8], out: &[u8], why: &mut Vec<u8>) -> Vec<u8> {
     let mut text: Vec<u8> = Vec::new();
+    if repo.is_empty() {
+        why.extend_from_slice(b"the map does not record its repo root; rebuild it with swan map");
+        return text;
+    }
+    if !sys::is_dir(repo) {
+        why.extend_from_slice(&[b"recorded repo root is missing or not a directory: ", repo].concat());
+        return text;
+    }
     let bin = wings_bin(why);
     if bin.is_empty() {
         return text;

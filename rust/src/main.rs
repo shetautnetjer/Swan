@@ -306,7 +306,7 @@ fn main() {
         let maps_root = if n == 4 {
             a[3].clone()
         } else {
-            [&run::swan_home()[..], b"/data"].concat()
+            serve::default_maps_root()
         };
         exit(serve::serve_any(&maps_root));
     } else {

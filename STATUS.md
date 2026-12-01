@@ -3602,3 +3602,13 @@ Re-measured sealed real-repo probes (untrusted, `SWAN_TRUST_BUILD` unset):
 - `relate` map: `33.792 s`; Rust `swan serve` 5-trial medians: `find_symbol` `0.13 ms`, `find_referencing_symbols` `0.37 ms`, `get_symbol_at` `0.10 ms`, `get_callers` `69.63 ms`.
 
 Limit: `lsp/native/proc.c` prepends `SWAN_TRUST_BUILD=0` ahead of `environ` without deduplicating, while Rust `Command::env` in `serve_forward.rs` merges `vars_os()`, so running `bin/swan-check trust` with outer `SWAN_TRUST_BUILD=1` leaks `1` into the forwarded Goose child for untrusted C# live diagnostics; `serve_forward.rs` is retired in `P1-13a`.
+
+## 2026-12-01T16:39Z: harden `swan serve` data dir, missing wings root, and sealed env (`P1-8`)
+
+Applied `adi-serve-hardening` (`1f890d8`) onto `rust-stack-on-main`: added `SWAN_DATA_DIR` support in `serve::default_maps_root()`, non-panicking `pipeline::map_main` / `Db::open_existing` error returns on unwritable/missing directories, missing-root guard in `wings::wings_graph`, and `seal::apply_allowlisted_env` (`sys::{run_scrubbed, spawn_job_scrubbed}`, `run::run_step_scrubbed`) so sealed children never inherit host secret env vars.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 159 passed, 0 failed (12 ignored requiring external LSPs; includes `sealed_run_scrubs_host_secret_env_vars`, `use_repo_on_read_only_data_dir_returns_tool_error_and_keeps_server_alive`, `swan_data_dir_env_is_respected_by_serve`, `repo_overview_missing_repo_root_returns_error_and_keeps_server_alive`, `trust_remaps` 2/2).
+- `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=bin/swan bin/swan-check`: `mcp`, `maps`, `edit`, `lang`, `structural` 236/236 passed; `trust` (`SWAN_TRUST_BUILD` unset) 22/22 passed.
+- Live probes: `use_repo` on `chmod 0555` `SWAN_DATA_DIR` returned `isError: true` and `ping` succeeded (whereas `P1-2` crashed with `mkdir: Permission denied`); untrusted `fixtures/tiny-ts` map with `FAKE_SECRET_TOKEN=secret123` kept sealed logs free of `secret123`.
+- Sealed `relate` MCP 5-trial medians (`SWAN_TRUST_BUILD` unset, `FAKE_SECRET_TOKEN` set): `find_symbol` `0.10 ms`, `find_referencing_symbols` `0.43 ms`, `get_symbol_at` `0.10 ms`, `get_callers` `66.65 ms` (vs `P1-2` `69.63 ms`).

@@ -96,7 +96,8 @@ pub(crate) fn open_map_snapshot_for(db_path: &[u8], repo: &[u8]) -> Result<MapSn
         ]
         .concat());
     }
-    let fresh = Fresh::load(&db);
+    let fresh = Fresh::try_load(&db)
+        .map_err(|e| [b"swan: cannot read map ", db_path, b": ", &e[..]].concat())?;
     Ok(MapSnapshot { fresh, db, in_tx: true })
 }
 
@@ -442,6 +443,15 @@ fn run_server(server: SwanServer) -> i32 {
     })
 }
 
+pub(crate) fn default_maps_root() -> Vec<u8> {
+    let data_dir = crate::sys::env(b"SWAN_DATA_DIR");
+    if !data_dir.is_empty() {
+        data_dir
+    } else {
+        [&run::swan_home()[..], b"/data"].concat()
+    }
+}
+
 pub fn serve_main(target: &[u8]) -> i32 {
     // Check that the map can be opened and matches our schema before serving,
     // then close it so every request reopens the path fresh.
@@ -456,7 +466,7 @@ pub fn serve_main(target: &[u8]) -> i32 {
             return 1;
         }
     };
-    let maps_root = [&run::swan_home()[..], b"/data"].concat();
+    let maps_root = default_maps_root();
     run_server(SwanServer::for_map(maps_root, Selected { root, map: target.to_vec() }))
 }
 

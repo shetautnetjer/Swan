@@ -159,6 +159,14 @@ fn dir_and_base(path: &[u8]) -> (&[u8], &[u8]) {
 // top (`compiler --into`) when the rules graph or map moved. Each step runs
 // sealed. `since` receives what the update found changed.
 fn wings_graph(bin: &[u8], map_db: &[u8], root: &[u8], why: &mut Vec<u8>, since: &mut Vec<u8>) -> Vec<u8> {
+    if root.is_empty() {
+        why.extend_from_slice(b"the map does not record its repo root; rebuild it with swan map");
+        return Vec::new();
+    }
+    if !sys::is_dir(root) {
+        why.extend_from_slice(&[b"recorded repo root is missing or not a directory: ", root].concat());
+        return Vec::new();
+    }
     let (raw_dir, base) = dir_and_base(map_db);
     let Some(dir) = sys::realpath(raw_dir) else {
         why.extend_from_slice(&[b"cannot find the map folder of ", map_db].concat());

@@ -10,7 +10,6 @@
 // are this struct, made for the connection that answers.
 
 use crate::db::{Db, Stmt};
-use crate::query::meta_value;
 use crate::sys;
 use crate::util::{find, hash, parse_int, rfind};
 use crate::walk::Walk;
@@ -27,9 +26,13 @@ impl Fresh {
     // answers from. Reloaded each request: another process may have refreshed
     // or replaced the map. Swan's own edit mtimes are persisted in files.
     pub fn load(db: &Db) -> Fresh {
+        Self::try_load(db).unwrap_or_else(|e| crate::util::die(&e))
+    }
+
+    pub fn try_load(db: &Db) -> Result<Fresh, Vec<u8>> {
         let mut root: Vec<u8> = Vec::new();
         let mut walk = Walk::default();
-        let v = meta_value(db, b"root");
+        let v = crate::serve_repo::meta_try(db, b"root")?;
         if !v.is_empty() && v.len() < 4000 {
             root.extend_from_slice(&v);
             if v[v.len() - 1] != b'/' {
@@ -37,14 +40,14 @@ impl Fresh {
             }
             // What git ignores there, for every walk this process makes of the
             // repo (new files, structural search): kept in the map's folder.
-            let src = meta_value(db, b"source");
+            let src = crate::serve_repo::meta_try(db, b"source")?;
             if !src.is_empty() {
                 walk.load(if v[v.len() - 1] == b'/' { &v[..v.len() - 1] } else { &v[..] }, &src);
             }
         }
-        let scip_time = parse_int(&meta_value(db, b"scip_time")).unwrap_or(0);
-        let edited = db.prepare_or_die(b"SELECT edited_mtime, hash FROM files WHERE file = ?1");
-        Fresh { root, scip_time, edited, walk }
+        let scip_time = parse_int(&crate::serve_repo::meta_try(db, b"scip_time")?).unwrap_or(0);
+        let edited = db.prepare(b"SELECT edited_mtime, hash FROM files WHERE file = ?1")?;
+        Ok(Fresh { root, scip_time, edited, walk })
     }
 
     // The mtime Swan left on a file it edited, or -1; mark gets what it stored

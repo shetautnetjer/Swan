@@ -1104,10 +1104,19 @@ pub fn map_held_indexers() -> Vec<u8> {
 
 pub fn map_main(repo_arg: &[u8], out_arg: &[u8], report: &mut Vec<u8>, clean: bool) -> bool {
     MAP_HELD.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    let repo = crate::abs_path(repo_arg);
-    let mut ignored: Vec<u8> = Vec::new();
-    run_step(b"mkdir", &[b"mkdir", b"-p", out_arg], b"", &[], 10000, &mut ignored);
-    let out = crate::abs_path(out_arg);
+    let Some(repo) = sys::realpath(repo_arg) else {
+        report.extend_from_slice(&[b"swan: no such path: ", repo_arg].concat());
+        return false;
+    };
+    let mut mkdir_out: Vec<u8> = Vec::new();
+    let mkdir_code = run_step(b"mkdir", &[b"mkdir", b"-p", out_arg], b"", &[], 10000, &mut mkdir_out);
+    let Some(out) = sys::realpath(out_arg).filter(|p| sys::is_dir(p)) else {
+        report.extend_from_slice(&[b"swan: cannot create map directory ", out_arg].concat());
+        if mkdir_code != 0 {
+            report.extend_from_slice(b": mkdir failed");
+        }
+        return false;
+    };
     let writer = match sys::WriterLock::acquire(&[&out[..], b"/swan.db"].concat()) {
         Ok(w) => w,
         Err(e) => {
@@ -1232,7 +1241,10 @@ fn map_main_locked(repo: &[u8], out: &[u8], report: &mut Vec<u8>, clean: bool) -
     if !clean && sys::file_exists(&old_db) {
         let h = match Db::open_existing(&old_db) {
             Ok(h) => h,
-            Err(e) => crate::util::die(&[b"swan: cannot inspect map schema: ", &e[..]].concat()),
+            Err(e) => {
+                report.extend_from_slice(&[b"swan: cannot inspect map schema: ", &e[..]].concat());
+                return false;
+            }
         };
         let v = meta_value(&h, b"schema_version");
         drop(h);
@@ -2607,7 +2619,7 @@ fn map_main_locked(repo: &[u8], out: &[u8], report: &mut Vec<u8>, clean: bool) -
         let log = [out, b"/log-", idx.to_string().as_bytes(), b".txt"].concat();
         codes[idx] = -999;
         began[idx] = std::time::Instant::now();
-        match sys::spawn_job(&launch, repo, &env, &log) {
+        match sys::spawn_job_scrubbed(&launch, repo, &env, &log) {
             Ok(pid) => {
                 pids[idx] = pid;
                 running += 1;
@@ -2654,7 +2666,7 @@ fn map_main_locked(repo: &[u8], out: &[u8], report: &mut Vec<u8>, clean: bool) -
         let before = took[si];
         codes[si] = -999;
         began[si] = std::time::Instant::now();
-        match sys::spawn_job(&launch, repo, &env, &log) {
+        match sys::spawn_job_scrubbed(&launch, repo, &env, &log) {
             Ok(pid) => {
                 pids[si] = pid;
                 running = 1;
