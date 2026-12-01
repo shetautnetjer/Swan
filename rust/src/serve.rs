@@ -220,7 +220,12 @@ impl SwanServer {
         let is_read = serve_read::is_read_tool(name);
         let is_edit = matches!(
             name,
-            "replace_symbol_body" | "insert_after_symbol" | "insert_before_symbol" | "rename_symbol"
+            "replace_symbol_body"
+                | "insert_after_symbol"
+                | "insert_before_symbol"
+                | "rename_symbol"
+                | "rewrite_pattern"
+                | "edit_batch"
         );
         let is_broke = name == "what_broke";
         let is_wings = serve_wings::is_wings_tool(name);
@@ -348,6 +353,14 @@ impl SwanServer {
                 let new_name = args.get("new_name").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
                 let apply = args.get("apply").and_then(serde_json::Value::as_bool).unwrap_or(false);
                 crate::edit::rename_symbol(&snap.db, &snap.fresh, name_path, rel, new_name, apply, &mut out)
+            } else if name == "rewrite_pattern" {
+                let pat = args.get("pattern").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                let rw = args.get("rewrite").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                let lang = args.get("language").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                let apply = args.get("apply").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                crate::structural::rewrite_pattern(&snap.db, &snap.fresh, pat, rw, lang, rel, apply, &mut out)
+            } else if name == "edit_batch" {
+                crate::serve_edit::edit_batch(&snap.db, &snap.fresh, &map_path, args, &mut out)
             } else {
                 let mode = match name {
                     "replace_symbol_body" => crate::edit::EditMode::Replace,

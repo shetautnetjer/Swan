@@ -30,12 +30,7 @@ pub enum ForwardTarget {
 pub fn is_forwarded_tool(name: &str) -> bool {
     matches!(
         name,
-        "update_map"
-            | "check_errors"
-            | "run_tests"
-            | "format_file"
-            | "rewrite_pattern"
-            | "edit_batch"
+        "update_map" | "check_errors" | "run_tests" | "format_file"
     )
 }
 
@@ -715,7 +710,7 @@ if ignore_eof:
         let r4 = recv_json(&mut reader).await;
         assert_ne!(r4["result"]["isError"], true, "{r4}");
 
-        // 4. Switch to repo_b on Rust, then forward edit_batch: child receives use_repo for repo_b.
+        // 4. Switch to repo_b on Rust, then forward run_tests: child receives use_repo for repo_b.
         let use_b = json!({
             "jsonrpc": "2.0", "id": 5, "method": "tools/call",
             "params": {"name": "use_repo", "arguments": {"path": repo_b.to_str().unwrap()}}
@@ -726,7 +721,7 @@ if ignore_eof:
 
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"edit_batch","arguments":{"edits":[]}}}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"run_tests","arguments":{"relative_path":"b.ts"}}}"#,
         )
         .await;
         let r6 = recv_json(&mut reader).await;
@@ -765,7 +760,7 @@ if ignore_eof:
         let names: Vec<&str> = tool_calls.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            vec!["use_repo", "check_errors", "format_file", "use_repo", "edit_batch", "update_map"],
+            vec!["use_repo", "check_errors", "format_file", "use_repo", "run_tests", "update_map"],
             "{tool_calls:?}"
         );
         assert_eq!(tool_calls[0].1["path"], repo_a.to_str().unwrap());
@@ -867,7 +862,7 @@ if ignore_eof:
         // Next forwarded call respawns child #2, re-syncs repo_a, and succeeds.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"edit_batch","arguments":{"edits":[]}}}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run_tests","arguments":{"relative_path":"a.ts"}}}"#,
         )
         .await;
         let r5 = recv_json(&mut reader).await;
@@ -885,7 +880,7 @@ if ignore_eof:
             .collect();
         assert_eq!(
             calls,
-            vec!["use_repo", "check_errors", "format_file", "use_repo", "edit_batch"]
+            vec!["use_repo", "check_errors", "format_file", "use_repo", "run_tests"]
         );
 
         drop(client_w);
@@ -973,7 +968,7 @@ if ignore_eof:
         // Server stays up and forwards the next call.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rewrite_pattern","arguments":{"pattern":"a","rewrite":"b"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"format_file","arguments":{"relative_path":"a.ts"}}}"#,
         )
         .await;
         let reply2 = recv_json(&mut reader).await;
@@ -1054,14 +1049,12 @@ if ignore_eof:
     }
 
     #[test]
-    fn is_forwarded_tool_matches_exact_six_tools() {
+    fn is_forwarded_tool_matches_exact_four_tools() {
         let expected = [
             "update_map",
             "check_errors",
             "run_tests",
             "format_file",
-            "rewrite_pattern",
-            "edit_batch",
         ];
         for t in expected {
             assert!(is_forwarded_tool(t), "{t} should be forwarded");
@@ -1076,6 +1069,8 @@ if ignore_eof:
             "insert_after_symbol",
             "insert_before_symbol",
             "rename_symbol",
+            "rewrite_pattern",
+            "edit_batch",
             "no_such_tool",
         ] {
             assert!(!is_forwarded_tool(t), "{t} should not be forwarded");
