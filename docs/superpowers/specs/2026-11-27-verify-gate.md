@@ -51,7 +51,7 @@ at base already (counted, not blamed on the change).
 
 - Claude Code: a `Stop` hook that runs the gate when the turn changed files under a repo, and blocks the stop with the
   list when it exits 1 (the turn goes on with the failures in front of it).
-- omp: an extension on `agent_end` (not a `willContinue` pause) that does the same through a follow-up message.
+- omp: an extension on `agent_end` (not a `willContinue` pause) that does the same through a follow-up message (`integrations/omp/verify-before-stop.ts`).
 - Any agent: `swan-verify` itself, and an MCP tool `verify` on `swan serve` later.
 
 ## Limits of this version
