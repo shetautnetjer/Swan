@@ -1,0 +1,778 @@
+#!/usr/bin/env python3
+"""Host-side VM Space manager for Swan (Host Brain, Guest Computer).
+
+Subcommands:
+  doctor         Check cua, KVM, QEMU, checkpoints, and disk space
+  build-profile  Build a tiered Firecracker or QEMU base checkpoint from spaces/profiles/
+  warm           Create a warm per-repo checkpoint (no .git/secrets, private net blackholed)
+  fork           Create a 1s throwaway fork (offline by default)
+  export-patch   Export a clean git patch from a guest workspace back to the host
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PROFILES_DIR = ROOT / "spaces" / "profiles"
+
+PRIVATE_NETS = [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "100.64.0.0/10",
+]
+PRIVATE6_NETS = ["fc00::/7"]
+
+LOCKFILES = [
+    "Cargo.lock",
+    "go.sum",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "uv.lock",
+    "poetry.lock",
+    "requirements.txt",
+]
+
+EXCLUDED_PATTERNS = [
+    ".git",
+    ".gitmodules",
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "id_rsa*",
+    "id_ed25519*",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    "credentials.json",
+    ".aws",
+    ".ssh",
+]
+
+
+def find_cua() -> str | None:
+    found = shutil.which("cua")
+    if found:
+        return found
+    candidate = Path.home() / ".local" / "bin" / "cua"
+    return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+
+
+def find_qemu() -> str | None:
+    found = shutil.which("qemu-system-x86_64")
+    if found:
+        return found
+    candidate = Path("/usr/bin/qemu-system-x86_64")
+    return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+
+
+def run_cmd(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, check=check)
+
+
+def validate_profile(prof: dict) -> dict:
+    if prof.get("schema_version") != 2:
+        raise ValueError(f"unsupported profile schema_version: {prof.get('schema_version')!r} (expected 2)")
+    if not isinstance(prof.get("name"), str) or not prof["name"]:
+        raise ValueError("profile requires non-empty string 'name'")
+    if "delegate_manifest" not in prof:
+        if prof.get("kind") not in ("microvm", "vm"):
+            raise ValueError(f"invalid kind: {prof.get('kind')!r}")
+        if prof.get("runtime") not in ("firecracker", "qemu"):
+            raise ValueError(f"invalid runtime: {prof.get('runtime')!r}")
+    for pkg in prof.get("npm_global") or []:
+        if not isinstance(pkg, str) or not re.match(r"^(@[^/]+/)?[^@]+@.+$", pkg):
+            raise ValueError(f"npm_global package must be pinned with @version: {pkg!r}")
+    for stage in prof.get("host_staging") or []:
+        src = stage.get("src_default") or ""
+        if src and is_excluded(Path(src).name):
+            raise ValueError(f"host_staging refuses secret path: {src!r}")
+        if any(is_excluded(part) for part in Path(src).parts if part not in ("/", ".", "..")):
+            raise ValueError(f"host_staging refuses secret path: {src!r}")
+    return prof
+
+
+def resolve_profile(profile_arg: str, manifest_override: str | None = None) -> dict:
+    if manifest_override:
+        mp = Path(manifest_override).expanduser()
+        if not mp.is_file():
+            raise FileNotFoundError(f"manifest not found: {manifest_override}")
+        return validate_profile(json.loads(mp.read_text(encoding="utf-8")))
+    p = Path(profile_arg)
+    if not p.is_file():
+        p = PROFILES_DIR / f"{profile_arg}.json"
+    if not p.is_file():
+        raise FileNotFoundError(f"profile not found: {profile_arg}")
+    prof = validate_profile(json.loads(p.read_text(encoding="utf-8")))
+    dlg = prof.get("delegate_manifest")
+    if not dlg:
+        return prof
+    checked: list[str] = []
+    env_var = dlg.get("env")
+    if env_var and os.environ.get(env_var):
+        ep = Path(os.environ[env_var]).expanduser()
+        checked.append(str(ep))
+        if ep.is_file():
+            return validate_profile(json.loads(ep.read_text(encoding="utf-8")))
+        raise FileNotFoundError(f"delegated manifest from {env_var} not found: {ep}")
+    for rel in dlg.get("relative_candidates") or []:
+        cand = (ROOT / rel).resolve()
+        checked.append(str(cand))
+        if cand.is_file():
+            return validate_profile(json.loads(cand.read_text(encoding="utf-8")))
+    for hc in dlg.get("home_candidates") or []:
+        cand = Path(hc).expanduser()
+        checked.append(str(cand))
+        if cand.is_file():
+            return validate_profile(json.loads(cand.read_text(encoding="utf-8")))
+    raise FileNotFoundError(f"delegated manifest for '{prof['name']}' not found (checked: {', '.join(checked)})")
+
+
+def load_profile(profile_arg: str, manifest_override: str | None = None) -> dict:
+    return resolve_profile(profile_arg, manifest_override)
+
+
+def lockfile_hash(repo: Path) -> str:
+    h = hashlib.sha256()
+    found = False
+    for name in LOCKFILES:
+        lf = repo / name
+        if lf.is_file():
+            found = True
+            h.update(name.encode("utf-8"))
+            h.update(b"\0")
+            h.update(lf.read_bytes())
+    return h.hexdigest()[:12] if found else "nolock"
+
+
+def is_excluded(rel_path: str) -> bool:
+    parts = Path(rel_path).parts
+    name = parts[-1] if parts else ""
+    for pat in EXCLUDED_PATTERNS:
+        if pat in parts:
+            return True
+        if name == pat:
+            return True
+        if pat.startswith("*.") and name.endswith(pat[1:]):
+            return True
+        if pat.endswith(".*") and name.startswith(pat[:-1]):
+            return True
+        if pat.endswith("*") and name.startswith(pat[:-1]):
+            return True
+    return False
+
+
+def make_clean_tarball(repo: Path, out_tgz: Path) -> list[str]:
+    excluded = []
+    with tarfile.open(out_tgz, "w:gz") as tf:
+        for root, dirs, files in os.walk(repo):
+            rel_root = os.path.relpath(root, repo)
+            keep_dirs = []
+            for d in sorted(dirs):
+                rel_d = d if rel_root == "." else f"{rel_root}/{d}"
+                if is_excluded(rel_d) or d in ("target", "node_modules", ".venv", "__pycache__"):
+                    excluded.append(rel_d)
+                else:
+                    keep_dirs.append(d)
+            dirs[:] = keep_dirs
+            for f in sorted(files):
+                rel_f = f if rel_root == "." else f"{rel_root}/{f}"
+                if is_excluded(rel_f):
+                    excluded.append(rel_f)
+                    continue
+                full = Path(root) / f
+                if full.is_file() and not full.is_symlink():
+                    tf.add(full, arcname=rel_f)
+    return excluded
+
+
+def blackhole_cmd(offline: bool, runtime: str = "firecracker") -> str:
+    nets = [n for n in PRIVATE_NETS if not (runtime == "qemu" and not offline and n == "10.0.0.0/8")]
+    cmds = [f"sudo -n ip route replace blackhole {n} || true" for n in nets]
+    cmds += [f"sudo -n ip -6 route replace blackhole {n} || true" for n in PRIVATE6_NETS]
+    if offline:
+        cmds.append("sudo -n ip route replace blackhole default || true")
+        cmds.append("sudo -n ip -6 route replace blackhole default || true")
+    return "; ".join(cmds)
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    cua_bin = find_cua()
+    cua_ver = None
+    checkpoints = []
+    if cua_bin:
+        r = run_cmd([cua_bin, "--version"], check=False)
+        if r.returncode == 0:
+            cua_ver = r.stdout.strip()
+        rc = run_cmd([cua_bin, "sb", "checkpoints"], check=False)
+        if rc.returncode == 0:
+            for line in rc.stdout.splitlines():
+                line = line.strip()
+                if line:
+                    checkpoints.append({"name": line.split()[0], "pinned": "pinned" in line, "raw": line})
+
+    kvm_exists = os.path.exists("/dev/kvm")
+    kvm_rw = os.access("/dev/kvm", os.R_OK | os.W_OK) if kvm_exists else False
+
+    qemu_bin = find_qemu()
+    qemu_ver = None
+    if qemu_bin:
+        rq = run_cmd([qemu_bin, "--version"], check=False)
+        if rq.returncode == 0:
+            qemu_ver = rq.stdout.splitlines()[0].strip()
+
+    root_du = shutil.disk_usage("/")
+    cua_dir = Path.home() / ".cua"
+    cua_du = shutil.disk_usage(cua_dir if cua_dir.exists() else Path.home())
+
+    profiles = sorted(p.stem for p in PROFILES_DIR.glob("*.json")) if PROFILES_DIR.is_dir() else []
+
+    report = {
+        "ok": bool(cua_bin and kvm_rw and qemu_bin),
+        "cua": {"installed": bool(cua_bin), "path": cua_bin, "version": cua_ver},
+        "kvm": {"exists": kvm_exists, "rw": kvm_rw, "path": "/dev/kvm"},
+        "qemu": {"installed": bool(qemu_bin), "path": qemu_bin, "version": qemu_ver},
+        "checkpoints": checkpoints,
+        "profiles": profiles,
+        "disk": {
+            "root_free_gb": round(root_du.free / (1024**3), 2),
+            "cua_free_gb": round(cua_du.free / (1024**3), 2),
+        },
+    }
+
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"cua:         {cua_ver or 'missing'} ({cua_bin or 'not found'})")
+        print(f"kvm:         {'ok (rw)' if kvm_rw else 'present (no rw)' if kvm_exists else 'missing'} (/dev/kvm)")
+        print(f"qemu:        {qemu_ver or 'missing'} ({qemu_bin or 'not found'})")
+        print(f"checkpoints: {len(checkpoints)} ({sum(1 for c in checkpoints if c['pinned'])} pinned)")
+        for c in checkpoints:
+            print(f"  - {c['raw']}")
+        print(f"profiles:    {', '.join(profiles) if profiles else 'none'}")
+        print(f"disk free:   / {report['disk']['root_free_gb']} GB, ~/.cua {report['disk']['cua_free_gb']} GB")
+    return 0 if cua_bin else 1
+
+
+def checkpoint_exists(cua_bin: str, name: str) -> bool:
+    rc = run_cmd([cua_bin, "sb", "checkpoints"], check=False)
+    if rc.returncode != 0:
+        return False
+    for line in rc.stdout.splitlines():
+        parts = line.strip().split()
+        if parts and parts[0] == name:
+            return True
+    return False
+
+
+def prepare_checkpoint_slot(cua_bin: str, checkpoint: str, replace: bool) -> int | None:
+    if not checkpoint_exists(cua_bin, checkpoint):
+        return None
+    if not replace:
+        print(
+            f"swan-space: checkpoint '{checkpoint}' already exists "
+            "(pass --replace to overwrite swan-space-* or swan-warm-* checkpoints)",
+            file=sys.stderr,
+        )
+        return 2
+    if not (checkpoint.startswith("swan-space-") or checkpoint.startswith("swan-warm-") or checkpoint.startswith("greed-re-")):
+        print(
+            f"swan-space: refusing to --replace protected checkpoint '{checkpoint}' "
+            "(only swan-space-*, swan-warm-*, and greed-re-* may be replaced)",
+            file=sys.stderr,
+        )
+        return 2
+    run_cmd([cua_bin, "sb", "checkpoints", "unpin", checkpoint], check=False)
+    rm = run_cmd([cua_bin, "sb", "checkpoints", "rm", checkpoint], check=False)
+    if rm.returncode != 0:
+        if rm.stderr:
+            print(rm.stderr.strip(), file=sys.stderr)
+        return rm.returncode
+    return None
+
+
+def dedup_preserve(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _normalize_toolchains(raw) -> dict[str, str]:
+    if isinstance(raw, dict):
+        out: dict[str, str] = {}
+        for k, v in raw.items():
+            if v is False or v is None:
+                continue
+            out[k.lower()] = "system" if v is True else str(v)
+        return out
+    defaults = {"rust": "stable", "go": "1.23.6", "node": "22.14.0", "python": "system"}
+    return {t.lower(): defaults.get(t.lower(), "system") for t in (raw or [])}
+
+
+def build_toolchain_install_parts(prof: dict) -> list[str]:
+    pkgs = list(prof.get("packages") or [])
+    py_venv = prof.get("python_venv") or {}
+    py_pkgs = list(prof.get("python_packages") or [])
+    tc = _normalize_toolchains(prof.get("toolchains"))
+    npm_global = list(prof.get("npm_global") or [])
+    runtime = prof.get("runtime", "firecracker")
+
+    if tc:
+        pkgs.extend(["curl", "ca-certificates"])
+    if "rust" in tc:
+        pkgs.extend(["libssl-dev", "clang", "pkg-config", "build-essential"])
+    if "python" in tc or py_venv:
+        pkgs.extend(["python3-pip", "python3-venv", "python3-pytest"])
+    if "node" in tc:
+        pkgs.append("xz-utils")
+    pkgs = dedup_preserve(pkgs)
+
+    parts = [blackhole_cmd(offline=False, runtime=runtime)]
+    if pkgs:
+        parts.append(
+            "sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && "
+            f"sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq {' '.join(pkgs)}"
+        )
+    if py_venv and py_venv.get("path"):
+        vpath = shlex.quote(py_venv["path"])
+        vpkgs = " ".join(shlex.quote(p) for p in (py_venv.get("packages") or []))
+        parts.append(f"sudo python3 -m venv {vpath} && sudo {vpath}/bin/pip install -q {vpkgs}".rstrip())
+    elif py_pkgs:
+        parts.append(f"pip3 install -q --break-system-packages {' '.join(py_pkgs)}")
+
+    if "rust" in tc:
+        r_ver = shlex.quote(tc["rust"])
+        parts.append(
+            f"curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain {r_ver} && "
+            'sudo ln -sf "$HOME/.cargo/bin/cargo" /usr/local/bin/cargo && '
+            'sudo ln -sf "$HOME/.cargo/bin/rustc" /usr/local/bin/rustc && '
+            'sudo ln -sf "$HOME/.cargo/bin/rustup" /usr/local/bin/rustup'
+        )
+    if "go" in tc:
+        go_ver = tc["go"]
+        parts.append(
+            'GO_ARCH=$(uname -m) && case "$GO_ARCH" in x86_64) GO_ARCH=amd64;; aarch64) GO_ARCH=arm64;; esac && '
+            "sudo rm -rf /usr/local/go && "
+            f'curl -fsSL "https://go.dev/dl/go{go_ver}.linux-${{GO_ARCH}}.tar.gz" | sudo tar -C /usr/local -xzf - && '
+            "sudo ln -sf /usr/local/go/bin/go /usr/local/bin/go && "
+            "sudo ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt"
+        )
+    if "node" in tc:
+        n_ver = tc["node"]
+        n_tag = n_ver if "." in n_ver else ("24.1.0" if n_ver == "24" else "22.14.0")
+        parts.append(
+            'NODE_ARCH=$(uname -m) && case "$NODE_ARCH" in x86_64) NODE_ARCH=x64;; aarch64) NODE_ARCH=arm64;; esac && '
+            "sudo rm -rf /usr/local/node && sudo mkdir -p /usr/local/node && "
+            f'curl -fsSL "https://nodejs.org/dist/v{n_tag}/node-v{n_tag}-linux-${{NODE_ARCH}}.tar.xz" | '
+            "sudo tar -C /usr/local/node --strip-components=1 -xJf - && "
+            "sudo ln -sf /usr/local/node/bin/node /usr/local/bin/node && "
+            "sudo ln -sf /usr/local/node/bin/npm /usr/local/bin/npm && "
+            "sudo ln -sf /usr/local/node/bin/npx /usr/local/bin/npx"
+        )
+
+    parts.append(
+        'printf \'%s\\n\' \'export PATH="/usr/local/go/bin:/usr/local/node/bin:$HOME/.cargo/bin:$PATH"\' '
+        "| sudo tee /etc/profile.d/swan-toolchains.sh >/dev/null"
+    )
+    parts.append('export PATH="/usr/local/go/bin:/usr/local/node/bin:$HOME/.cargo/bin:$PATH"')
+
+    if npm_global:
+        parts.append("sudo env PATH=\"/usr/local/node/bin:$PATH\" npm install -g --no-audit --no-fund " + " ".join(shlex.quote(p) for p in npm_global))
+
+    env_prof = prof.get("env_profile") or {}
+    if env_prof.get("path") and env_prof.get("exports"):
+        lines = [f"export {k}={shlex.quote(str(v))}" for k, v in env_prof["exports"].items()]
+        parts.append(
+            f"printf '%s\\n' {' '.join(shlex.quote(l) for l in lines)} | sudo tee {shlex.quote(env_prof['path'])} >/dev/null"
+        )
+
+    if "rust" in tc:
+        parts.append("cargo --version && rustc --version && rustup --version")
+    if "go" in tc:
+        parts.append("go version")
+    if "python" in tc:
+        parts.append("python3 --version")
+    if "node" in tc:
+        parts.append("node --version && npm --version")
+
+    parts.append("df -h /")
+    parts.append("sync; echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null || true")
+    return parts
+
+
+def _stage_host_entries(cua_bin: str, vm_name: str, prof: dict, tmp_dir: Path | None) -> tuple[list[list[str]], list[str]]:
+    cmds: list[list[str]] = []
+    unpack_parts: list[str] = []
+    for idx, entry in enumerate(prof.get("host_staging") or []):
+        src_env = entry.get("src_env")
+        src_val = (os.environ.get(src_env) if src_env else None) or entry.get("src_default") or ""
+        src_path = Path(src_val).expanduser()
+        guest_dst = entry["guest_dst"]
+        remote_tgz = f"/tmp/stage-{idx}.tgz"
+        if tmp_dir is None:
+            cmds.append([cua_bin, "sb", "cp", f"<stage:{entry['name']}:{src_path}>", f"{vm_name}:{remote_tgz}"])
+        else:
+            if not src_path.exists():
+                raise FileNotFoundError(f"host_staging '{entry['name']}' source missing: {src_path}")
+            local_tgz = tmp_dir / f"stage-{idx}.tgz"
+            if src_path.is_dir():
+                make_clean_tarball(src_path, local_tgz)
+            else:
+                with tarfile.open(local_tgz, "w:gz") as tf:
+                    tf.add(src_path, arcname=src_path.name)
+            cmds.append([cua_bin, "sb", "cp", str(local_tgz), f"{vm_name}:{remote_tgz}"])
+        unpack_parts.append(
+            f"sudo mkdir -p {shlex.quote(guest_dst)} && sudo tar -xzf {shlex.quote(remote_tgz)} -C {shlex.quote(guest_dst)} && rm -f {shlex.quote(remote_tgz)}"
+        )
+        if entry.get("symlink"):
+            unpack_parts.append(f"sudo ln -sf {shlex.quote(guest_dst)} {shlex.quote(entry['symlink'])}")
+    return cmds, unpack_parts
+
+
+def cmd_build_profile(args: argparse.Namespace) -> int:
+    cua_bin = find_cua() or "cua"
+    try:
+        prof = load_profile(args.profile, getattr(args, "manifest", None))
+    except (FileNotFoundError, ValueError, json.JSONDecodeError) as e:
+        print(f"swan-space: {e}", file=sys.stderr)
+        return 2
+    name = prof["name"]
+    checkpoint = args.checkpoint or prof.get("checkpoint") or f"{prof.get('checkpoint_prefix', f'swan-space-{name}')}-base"
+    vm_name = f"{checkpoint}-build-{os.getpid()}"
+
+    create_cmd = [
+        cua_bin, "sb", "create", prof.get("image", "linux"),
+        "--kind", prof["kind"],
+        "--runtime", prof["runtime"],
+        "--name", vm_name,
+        "--cpu", str(prof.get("cpu", 4)),
+        "--memory", str(prof.get("memory", "8GB")),
+    ]
+    if prof.get("headless"):
+        create_cmd.append("--headless")
+    if prof.get("forkable"):
+        create_cmd.append("--forkable")
+    net_bake = prof.get("network_bake", "default")
+    if net_bake == "none":
+        net_bake = "default"
+    if net_bake and prof["kind"] == "vm":
+        create_cmd.extend(["--network", net_bake])
+
+    egress_cmd = [
+        cua_bin, "spaces", "egress", f"local:{vm_name}",
+        "--deny", "172.16.0.0/12",
+        "--deny", "192.168.0.0/16",
+        "--deny", "100.64.0.0/10",
+        "--deny", "fc00::/7",
+    ]
+    if prof.get("runtime") != "qemu":
+        egress_cmd.extend(["--deny", "10.0.0.0/8", "--deny", "169.254.0.0/16"])
+
+    steps = [create_cmd, egress_cmd]
+    install_parts = build_toolchain_install_parts(prof)
+
+    if args.dry_run:
+        stage_cmds, unpack_parts = _stage_host_entries(cua_bin, vm_name, prof, None)
+        steps.extend(stage_cmds)
+        exec_parts = install_parts + unpack_parts
+        if prof.get("verify_cmd"):
+            exec_parts.append(prof["verify_cmd"])
+        steps.append([cua_bin, "sb", "exec", vm_name, "--timeout", "1800", "--", " && ".join(exec_parts)])
+        steps.append([cua_bin, "sb", "checkpoint", vm_name, checkpoint, "--pin"])
+        steps.append([cua_bin, "sb", "rm", "-f", vm_name])
+        plan = {"action": "build-profile", "profile": name, "checkpoint": checkpoint, "dry_run": True, "commands": steps}
+        if args.json:
+            print(json.dumps(plan, indent=2))
+        else:
+            for s in steps:
+                print(" ".join(shlex.quote(a) for a in s))
+        return 0
+
+    err = prepare_checkpoint_slot(cua_bin, checkpoint, getattr(args, "replace", False))
+    if err is not None:
+        return err
+
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            stage_cmds, unpack_parts = _stage_host_entries(cua_bin, vm_name, prof, Path(tmp))
+        except FileNotFoundError as e:
+            print(f"swan-space: {e}", file=sys.stderr)
+            return 2
+        steps.extend(stage_cmds)
+        exec_parts = install_parts + unpack_parts
+        if prof.get("verify_cmd"):
+            exec_parts.append(prof["verify_cmd"])
+        steps.append([cua_bin, "sb", "exec", vm_name, "--timeout", "1800", "--", " && ".join(exec_parts)])
+        steps.append([cua_bin, "sb", "checkpoint", vm_name, checkpoint, "--pin"])
+        steps.append([cua_bin, "sb", "rm", "-f", vm_name])
+
+        created = False
+        try:
+            for i, s in enumerate(steps):
+                r = subprocess.run(s)
+                if i == 0 and r.returncode == 0:
+                    created = True
+                if r.returncode != 0:
+                    return r.returncode
+        finally:
+            if created:
+                subprocess.run([cua_bin, "sb", "rm", "-f", vm_name], capture_output=True)
+    plan = {"action": "build-profile", "profile": name, "checkpoint": checkpoint, "dry_run": False, "commands": steps}
+    if args.json:
+        print(json.dumps(plan, indent=2))
+    return 0
+
+
+def cmd_warm(args: argparse.Namespace) -> int:
+    cua_bin = find_cua() or "cua"
+    repo = Path(args.repo).resolve()
+    if not repo.is_dir():
+        print(f"swan-space: repo not found: {repo}", file=sys.stderr)
+        return 2
+    prof = load_profile(args.profile)
+    base_checkpoint = f"{prof.get('checkpoint_prefix', 'swan-space-dev')}-base"
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", repo.name).strip("-").lower() or "repo"
+    lhash = lockfile_hash(repo)
+    checkpoint = args.checkpoint or f"swan-warm-{slug}-{lhash}"
+    vm_name = f"warm-{slug}-{os.getpid()}"
+    guest_dir = f"/workspace/{repo.name}"
+
+    warm_script = " && ".join([
+        blackhole_cmd(offline=False),
+        'export PATH="/opt/rust/cargo/bin:/usr/local/go/bin:/usr/local/node/bin:$HOME/.cargo/bin:$PATH"',
+        'if [ -d /opt/rust/cargo ]; then export CARGO_HOME=/opt/rust/cargo; fi',
+        'if [ -d /opt/rust/rustup ]; then export RUSTUP_HOME=/opt/rust/rustup; fi',
+        'export CARGO_TARGET_DIR="/tmp/v-cargo-target"',
+        'export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0',
+        'mkdir -p "${CARGO_HOME:-$HOME/.cargo}" && grep -q "\\[profile\\.dev\\]" "${CARGO_HOME:-$HOME/.cargo}/config.toml" 2>/dev/null || printf \'[profile.dev]\\ndebug = 0\\nincremental = false\\n\' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"',
+        f"mkdir -p {shlex.quote(guest_dir)}",
+        f"tar -xzf /tmp/repo.tgz -C {shlex.quote(guest_dir)}",
+        "rm -f /tmp/repo.tgz",
+        f"cd {shlex.quote(guest_dir)}",
+        "if [ -f Cargo.toml ]; then cargo fetch && cargo check --all-targets; fi",
+        "if [ -f go.mod ]; then go mod download && go build ./...; fi",
+        "if [ -f package.json ]; then if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi; fi",
+        "if [ -f requirements.txt ]; then pip3 install -q --break-system-packages -r requirements.txt; fi",
+        "if command -v swan >/dev/null 2>&1; then swan map . || true; fi",
+        "chmod -R a+rwX /tmp/v-cargo-target 2>/dev/null || true",
+        "df -h /",
+        "sync; echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null || true",
+    ])
+
+    steps = [
+        [cua_bin, "sb", "fork", base_checkpoint, vm_name],
+        [cua_bin, "sb", "cp", "<clean-repo.tgz>", f"{vm_name}:/tmp/repo.tgz"],
+        [cua_bin, "sb", "exec", vm_name, "--timeout", "1800", "--", warm_script],
+        [cua_bin, "sb", "checkpoint", vm_name, checkpoint, "--pin"],
+        [cua_bin, "sb", "rm", "-f", vm_name],
+    ]
+
+    if args.dry_run:
+        plan = {
+            "action": "warm",
+            "repo": str(repo),
+            "profile": prof["name"],
+            "base_checkpoint": base_checkpoint,
+            "lockfile_hash": lhash,
+            "checkpoint": checkpoint,
+            "excluded_patterns": list(EXCLUDED_PATTERNS),
+            "commands": steps,
+        }
+        if args.json:
+            print(json.dumps(plan, indent=2))
+        else:
+            print(f"# checkpoint: {checkpoint} (base={base_checkpoint}, lock={lhash})")
+            for s in steps:
+                print(" ".join(shlex.quote(a) for a in s))
+        return 0
+
+    err = prepare_checkpoint_slot(cua_bin, checkpoint, getattr(args, "replace", False))
+    if err is not None:
+        return err
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tgz = Path(tmp) / "repo.tgz"
+        make_clean_tarball(repo, tgz)
+        steps[1][3] = str(tgz)
+        forked = False
+        try:
+            for i, s in enumerate(steps):
+                r = subprocess.run(s)
+                if i == 0 and r.returncode == 0:
+                    forked = True
+                if r.returncode != 0:
+                    return r.returncode
+        finally:
+            if forked:
+                subprocess.run([cua_bin, "sb", "rm", "-f", vm_name], capture_output=True)
+    if args.json:
+        print(json.dumps({"action": "warm", "checkpoint": checkpoint, "lockfile_hash": lhash}))
+    return 0
+
+
+def cmd_fork(args: argparse.Namespace) -> int:
+    cua_bin = find_cua() or "cua"
+    offline = not args.online
+    steps = [[cua_bin, "sb", "fork", args.checkpoint, args.name]]
+    if offline:
+        steps.append([cua_bin, "spaces", "egress", f"local:{args.name}", "--deny", "all"])
+        steps.append([cua_bin, "sb", "exec", args.name, "--timeout", "30", "--", blackhole_cmd(offline=True)])
+
+    plan = {"action": "fork", "checkpoint": args.checkpoint, "name": args.name, "offline": offline, "commands": steps}
+    if args.dry_run:
+        if args.json:
+            print(json.dumps(plan, indent=2))
+        else:
+            for s in steps:
+                print(" ".join(shlex.quote(a) for a in s))
+        return 0
+
+    for s in steps:
+        r = subprocess.run(s)
+        if r.returncode != 0:
+            return r.returncode
+    if args.json:
+        print(json.dumps(plan, indent=2))
+    return 0
+
+
+def cmd_export_patch(args: argparse.Namespace) -> int:
+    cua_bin = find_cua() or "cua"
+    repo = Path(args.repo).resolve()
+    out_path = Path(args.out).resolve()
+    guest_dir = f"/workspace/{repo.name}"
+    pack_cmd = (
+        f"tar --exclude=.git --exclude=target --exclude=node_modules --exclude=.venv --exclude=__pycache__ "
+        f"-czf /tmp/export.tgz -C {shlex.quote(guest_dir)} ."
+    )
+    steps = [
+        [cua_bin, "sb", "exec", args.name, "--timeout", "120", "--", pack_cmd],
+        [cua_bin, "sb", "cp", f"{args.name}:/tmp/export.tgz", "<host-tmp>/export.tgz"],
+    ]
+
+    if args.dry_run:
+        plan = {
+            "action": "export-patch",
+            "name": args.name,
+            "repo": str(repo),
+            "base": args.base,
+            "out": str(out_path),
+            "commands": steps,
+        }
+        if args.json:
+            print(json.dumps(plan, indent=2))
+        else:
+            for s in steps:
+                print(" ".join(shlex.quote(a) for a in s))
+            print(f"# then diff against {args.base} on host and write {out_path}")
+        return 0
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_p = Path(tmp)
+        tgz = tmp_p / "export.tgz"
+        steps[1][4] = str(tgz)
+        for s in steps:
+            r = subprocess.run(s)
+            if r.returncode != 0:
+                return r.returncode
+        wt = tmp_p / "wt"
+        wt.mkdir()
+        arch = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", args.base], capture_output=True, check=True)
+        subprocess.run(["tar", "-xf", "-", "-C", str(wt)], input=arch.stdout, check=True)
+        subprocess.run(["git", "-C", str(wt), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(wt), "add", "-A"], check=True)
+        subprocess.run(
+            ["git", "-C", str(wt), "-c", "user.name=swan", "-c", "user.email=swan@local", "commit", "-qm", "base"],
+            check=True,
+        )
+        for entry in wt.iterdir():
+            if entry.name == ".git":
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        subprocess.run(["tar", "-xzf", str(tgz), "-C", str(wt)], check=True)
+        subprocess.run(["git", "-C", str(wt), "add", "-A"], check=True)
+        diff = subprocess.run(["git", "-C", str(wt), "diff", "--cached", "--binary"], capture_output=True, check=True)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(diff.stdout)
+    if args.json:
+        print(json.dumps({"action": "export-patch", "out": str(out_path), "bytes": out_path.stat().st_size}))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="swan-space", description="Host-side VM Space manager for Swan")
+    sub = ap.add_subparsers(dest="subcommand", required=True)
+
+    p_doc = sub.add_parser("doctor", help="Check cua, KVM, QEMU, checkpoints, and disk")
+    p_doc.add_argument("--json", action="store_true", help="Print JSON output")
+    p_doc.set_defaults(func=cmd_doctor)
+
+    p_bp = sub.add_parser("build-profile", help="Build a tiered Firecracker or QEMU checkpoint")
+    p_bp.add_argument("profile", help="Profile name (e.g. dev-firecracker, re-qemu) or path to JSON")
+    p_bp.add_argument("--manifest", help="Override external Schema v2 manifest path")
+    p_bp.add_argument("--checkpoint", help="Override output checkpoint name")
+    p_bp.add_argument("--replace", action="store_true", help="Replace existing swan-space-* checkpoint (never swan-test-*)")
+    p_bp.add_argument("--dry-run", action="store_true", help="Print commands without running cua")
+    p_bp.add_argument("--json", action="store_true", help="Print JSON output")
+    p_bp.set_defaults(func=cmd_build_profile)
+
+    p_warm = sub.add_parser("warm", help="Build a warm per-repo checkpoint pinned by repo + lockfile hash")
+    p_warm.add_argument("repo", help="Path to host repository")
+    p_warm.add_argument("--profile", default="dev-firecracker", help="Base profile (default: dev-firecracker)")
+    p_warm.add_argument("--checkpoint", help="Override output checkpoint name")
+    p_warm.add_argument("--replace", action="store_true", help="Replace existing swan-warm-* checkpoint (never swan-test-*)")
+    p_warm.add_argument("--dry-run", action="store_true", help="Print commands without running cua")
+    p_warm.add_argument("--json", action="store_true", help="Print JSON output")
+    p_warm.set_defaults(func=cmd_warm)
+
+    p_fork = sub.add_parser("fork", help="Create a 1s throwaway fork (offline by default)")
+    p_fork.add_argument("checkpoint", help="Checkpoint name to fork")
+    p_fork.add_argument("name", help="New sandbox name")
+    grp = p_fork.add_mutually_exclusive_group()
+    grp.add_argument("--offline", action="store_true", default=True, help="Drop outbound network inside guest (default)")
+    grp.add_argument("--online", action="store_true", help="Keep outbound network inside guest")
+    p_fork.add_argument("--dry-run", action="store_true", help="Print commands without running cua")
+    p_fork.add_argument("--json", action="store_true", help="Print JSON output")
+    p_fork.set_defaults(func=cmd_fork)
+
+    p_ep = sub.add_parser("export-patch", help="Export a clean git patch from guest back to host")
+    p_ep.add_argument("name", help="Guest sandbox name")
+    p_ep.add_argument("repo", help="Path to host repository")
+    p_ep.add_argument("--base", default="HEAD", help="Base git ref (default: HEAD)")
+    p_ep.add_argument("--out", required=True, help="Output patch file path")
+    p_ep.add_argument("--dry-run", action="store_true", help="Print commands without running cua")
+    p_ep.add_argument("--json", action="store_true", help="Print JSON output")
+    p_ep.set_defaults(func=cmd_export_patch)
+
+    return ap
+
+
+def main() -> int:
+    ap = build_parser()
+    args = ap.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3631,3 +3631,15 @@ Checked:
 Added `integrations/omp/verify-before-stop.ts` (`createVerifyBeforeStop` + default `ExtensionAPI` export) and `tests/test_omp_verify_extension.ts`:
 - Delegates `agent_end` (`!event.willContinue`, `ctx.agent?.kind === "main"`, `SWAN_VERIFY_HOOK !== "off"`) to `scripts/hooks/verify-before-stop.py` and sends `[swan-verify] <reason>` via `pi.sendUserMessage` when `decision === "block"`.
 - Checked: `bun test ./tests/test_omp_verify_extension.ts` 4/4 passed (20 clean-repo invocations ~313 ms total, p95 `< 100 ms`). Live `bun -e` run against `scripts/hooks/verify-before-stop.py` + `scripts/swan-verify` on a disposable `fixtures/tiny-rs` copy with planted type error sent 1 `[swan-verify]` message naming `cargo check: src/lib.rs` and deduplicated the second `agent_end`.
+
+## 2026-12-01T21:31Z: `swan-space` Schema v2, manifest delegation, and host egress (`P2-3`)
+
+Added `spaces/schema/profile.schema.json`, upgraded `spaces/profiles/{dev-firecracker,re-qemu}.json` to `schema_version: 2`, and updated `scripts/swan-space` (`tests/test_swan_space.py`):
+- `re-qemu.json` now delegates exclusively via `delegate_manifest` (`SWAN_GREED_MANIFEST`, `../greed/spaces/re-qemu-manifest.json`, `~/Work/greed/spaces/re-qemu-manifest.json`) and fails closed exit 2 when missing.
+- Added `validate_profile` (requires `schema_version == 2`, exact `@version` on `npm_global`, rejects secret `host_staging` paths), Schema v2 `build-profile` (`python_venv`, pinned `toolchains`, `npm_global`, `host_staging`, `env_profile`, `verify_cmd`, `--manifest`), QEMU SLIRP `10.0.2.0/24` preservation on bake, `greed-re-*` `--replace` support, and host-enforced `cua spaces egress local:<vm> --deny all` on `fork --offline`.
+
+Checked:
+- `python3 -m unittest tests/test_swan_space.py`: 10/10 passed.
+- Live `scripts/swan-space doctor --json`: `ok: true` (`dev-firecracker`, `re-qemu`).
+- Live `scripts/swan-space fork swan-space-dev-base p2-smoke --offline`: `1.1.1.1:443` refused (`OSError: [Errno 101] Network is unreachable`) even after `sudo -n ip route del blackhole default` inside guest.
+- 5-trial `fork --offline` wall time: `[0.416, 0.414, 0.404, 0.407, 0.400]`, median `0.407 s`.
