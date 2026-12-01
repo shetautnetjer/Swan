@@ -33,6 +33,8 @@ def fingerprint(root):
 
 def summary(result):
     lines = []
+    for e in result.get("protected_edits", [])[:30]:
+        lines.append(f"- protected test edit ({e.get('status', '?')}): {e.get('path', '')}")
     for n in result.get("new", [])[:30]:
         where = f" (line {n['line']})" if n.get("line") else ""
         lines.append(f"- {n['step']}: {n['key']}{where}")
@@ -65,11 +67,14 @@ def main():
     if state["blocks"] >= limit: return 0
     here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     gate = os.environ.get("SWAN_VERIFY") or os.path.join(here, "swan-verify")
-    r = subprocess.run([gate, root], capture_output=True, text=True)
+    cmd = [gate, root]
+    if os.environ.get("SWAN_VERIFY_PROTECT_TESTS") == "1":
+        cmd.append("--protect-tests")
+    r = subprocess.run(cmd, capture_output=True, text=True)
     state["judged"] = (state["judged"] + [fp])[-50:]
     try: result = json.loads(next(l for l in r.stdout.splitlines() if l.startswith("{")))
     except (StopIteration, ValueError): result = {}
-    if r.returncode == 1 and result.get("new"):
+    if r.returncode == 1 and (result.get("new") or result.get("protected_edits")):
         state["blocks"] += 1
         with open(state_file, "w") as f: json.dump(state, f)
         reason = ("The verify gate built, type checked and tested your changes in a microVM against HEAD, and these fail "

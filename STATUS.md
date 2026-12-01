@@ -3612,3 +3612,16 @@ Verified in `swan-test-v4` microVM:
 - `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=bin/swan bin/swan-check`: `mcp`, `maps`, `edit`, `lang`, `structural` 236/236 passed; `trust` (`SWAN_TRUST_BUILD` unset) 22/22 passed.
 - Live probes: `use_repo` on `chmod 0555` `SWAN_DATA_DIR` returned `isError: true` and `ping` succeeded (whereas `P1-2` crashed with `mkdir: Permission denied`); untrusted `fixtures/tiny-ts` map with `FAKE_SECRET_TOKEN=secret123` kept sealed logs free of `secret123`.
 - Sealed `relate` MCP 5-trial medians (`SWAN_TRUST_BUILD` unset, `FAKE_SECRET_TOKEN` set): `find_symbol` `0.10 ms`, `find_referencing_symbols` `0.43 ms`, `get_symbol_at` `0.10 ms`, `get_callers` `66.65 ms` (vs `P1-2` `69.63 ms`).
+
+## 2026-12-01T21:27Z: verify gate offline/protect-tests, relate workspace fix, and host egress (`P2-1`)
+
+Updated `scripts/swan-verify`, `scripts/verify_guest.py`, and `scripts/hooks/verify-before-stop.py`:
+- Added `--offline`, `--checkpoint`, `--lang`, `--cargo-all-features`, `--protect-tests`, `--allow-test-edits`, and `--protect-glob`.
+- Applied host-enforced `cua spaces egress local:<name> --deny all` (fail closed exit 2 under `--offline`) before `cua sb cp`, and private-range host egress on online runs.
+- Fixed Rust workspace verification (`relate`): respect `[workspace] default-members` instead of unconditional `--workspace`, omit `--all-features` unless `--cargo-all-features` is set, set `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_INCREMENTAL=0`, ignore unrelated deep `test_*.py` on non-Python changes, and handle `/opt/rust` + `/root/.rustup` + `/root/.cargo` + `/tmp/v-cargo-target` in warm checkpoints.
+- Updated `verify-before-stop.py` to forward `--protect-tests` when `SWAN_VERIFY_PROTECT_TESTS=1` and block on `protected_edits`.
+
+Checked:
+- `tests/test_verify_guest_unit.py`, `tests/test_swan_verify_protect.py`, `tests/test_verify_stop_hook.py`: 16/16 passed.
+- `tests/verify_gate.sh`: 9/9 real Firecracker microVM cases passed in 52.8 s (including unbypassable host `--offline` egress after `sudo -n ip route del blackhole default`).
+- Scratch copy of `relate` (`swan-warm-relate-48b4e94bff63`, `--offline --no-cache`): planted type error in `relate/relate-error/src/lib.rs` failed in 19 s (22 s total, `guest_free_disk_gb: 10.16`, `unjudged: []`); reverted clean tree passed exit 0 (694 s).

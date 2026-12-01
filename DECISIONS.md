@@ -1138,3 +1138,7 @@ nothing changes: build files run only after `swan trust`. The `swan` binary does
 **The experiment.** 30 real changes on relate (Rust) and cobra (Go), each with tests that must pass; the same agent and
 model in four arms: shell only; plus Swan's read tools; plus the verify gate; both. Each arm three times. Measured:
 tasks whose hidden tests pass, tokens, wall time, human interventions (target 0).
+
+## 2026-12-01T21:27Z — Host-enforced egress and workspace default-members in `swan-verify`
+
+**What changed:** `scripts/swan-verify` now enforces `cua spaces egress local:<vm> --deny all` on `--offline` runs (failing closed before copying trees into the guest) instead of relying solely on in-guest `ip route blackhole`. `scripts/verify_guest.py` respects `[workspace] default-members`, omits `--all-features` unless `--cargo-all-features` is passed, sets `CARGO_PROFILE_DEV_DEBUG=0` / `CARGO_INCREMENTAL=0`, and skips Python checks when only non-Python files changed and no root Python manifest exists.

@@ -93,6 +93,14 @@ class VerifyStopHook(unittest.TestCase):
         r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps({"cwd": str(self.tmp)}), capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout), (0, ""))
 
+    def test_stop_hook_blocks_on_protected_edits(self):
+        (self.repo / "a.txt").write_text("two\n")
+        self.answer(1, {"verdict": "fail", "why": "protected test files modified", "protected_edits": [{"path": "test_app.py", "status": "M"}]})
+        out = self.stop(SWAN_VERIFY_PROTECT_TESTS="1")
+        self.assertIsNotNone(out)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("test_app.py", out["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

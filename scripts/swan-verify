@@ -4,14 +4,19 @@
 # answer. The repo's code never runs on this machine. Inside the VM it is trusted (its build scripts run, its
 # dependencies are fetched), the private networks are closed, and no secret is there: the trees go in without .git.
 #
-#   scripts/swan-verify <repo> [--base REF] [--timeout SECONDS] [--keep] [--no-cache]
+#   scripts/swan-verify <repo> [--base REF] [--timeout SECONDS] [--checkpoint NAME] [--offline] [--protect-tests] [--allow-test-edits FILE] [--protect-glob GLOB]... [--lang LANG]... [--cargo-all-features] [--keep] [--no-cache]
 #
-# --base       the commit to compare with (default HEAD: the working tree's uncommitted changes)
-# --timeout    the time limit of each step (default 600)
-# --keep       keep the VM to look around (cua sb rm -f <name> deletes it)
-# --no-cache   judge the base again even if a result for its commit is saved
+# --base              the commit to compare with (default HEAD: the working tree's uncommitted changes)
+# --timeout           the time limit of each step (default 600)
+# --checkpoint        warm checkpoint to fork (default SWAN_VERIFY_CHECKPOINT or swan-test-v4)
+# --offline           drop all outbound network inside the guest and run toolchains offline
+# --protect-tests     fail closed (exit 1) on host before booting VM if existing test files were modified or deleted
+# --allow-test-edits  manifest file (paths/globs per line or JSON array) allowlisted under --protect-tests
+# --protect-glob      additional glob pattern to protect under --protect-tests (repeatable)
+# --keep              keep the VM to look around (cua sb rm -f <name> deletes it)
+# --no-cache          judge the base again even if a result for its commit is saved
 # Prints one JSON object (verdict pass|fail|error, new failures, fixed ones, steps) and a short summary on stderr.
-# Exit 0: nothing new fails. 1: something new fails. 2: the gate could not judge (it says why).
+# Exit 0: nothing new fails. 1: something new fails (or protected tests edited). 2: the gate could not judge (it says why).
 # Base results are saved per commit in ${XDG_CACHE_HOME:-~/.cache}/swan-verify/. Needs the `cua` CLI and a checkpoint
 # with the toolchains (SWAN_VERIFY_CHECKPOINT, default swan-test-v4, made by scripts/space-base.sh).
 set -euo pipefail
@@ -19,18 +24,105 @@ case ${1:-} in -h|--help|help|"") sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\
 die() { echo "swan-verify: $*" >&2; jq -nc --arg why "$*" '{verdict: "error", why: $why}'; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$1" 2>/dev/null && pwd) || die "no folder $1"; shift
-base=HEAD timeout=600 keep="" cache=1
+base=HEAD timeout=600 keep="" cache=1 offline="" protect_tests="" allow_manifest="" checkpoint="${SWAN_VERIFY_CHECKPOINT:-swan-test-v4}" cargo_all_features=""
+protect_globs=()
+langs=()
 while [ $# -gt 0 ]; do case $1 in
   --base) base=${2:?--base needs a ref}; shift 2;;
   --timeout) timeout=${2:?--timeout needs seconds}; shift 2;;
+  --checkpoint) checkpoint=${2:?--checkpoint needs a name}; shift 2;;
+  --offline) offline=1; shift;;
+  --protect-tests) protect_tests=1; shift;;
+  --allow-test-edits) allow_manifest=${2:?--allow-test-edits needs a file}; shift 2;;
+  --protect-glob) protect_globs+=("${2:?--protect-glob needs a pattern}"); shift 2;;
+  --lang) langs+=("${2:?--lang needs a language}"); shift 2;;
+  --cargo-all-features) cargo_all_features=1; shift;;
   --keep) keep=1; shift;;
   --no-cache) cache=""; shift;;
   *) die "unknown option $1";; esac; done
-command -v cua >/dev/null || die "the cua CLI is not installed"
 git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || die "$repo is not a git repository"
 rev=$(git -C "$repo" rev-parse --verify "$base^{commit}" 2>/dev/null) || die "unknown base $base"
-checkpoint=${SWAN_VERIFY_CHECKPOINT:-swan-test-v4}
-cua sb checkpoints 2>/dev/null | grep -qw "$checkpoint" || die "no checkpoint $checkpoint (scripts/space-base.sh makes one)"
+
+if [ -n "$allow_manifest" ] && [ ! -f "$allow_manifest" ]; then
+  die "no allow-test-edits manifest $allow_manifest"
+fi
+
+if [ -n "$protect_tests" ]; then
+  set +e
+  protect_out=$(python3 - "$repo" "$rev" "$allow_manifest" "${protect_globs[@]}" <<'PY'
+import fnmatch, json, subprocess, sys
+from pathlib import PurePosixPath
+
+repo, rev, manifest = sys.argv[1], sys.argv[2], sys.argv[3]
+extra_globs = sys.argv[4:]
+
+allow = []
+if manifest:
+    raw = open(manifest, encoding="utf-8").read().strip()
+    if raw.startswith("["):
+        allow = [str(x).strip() for x in json.loads(raw) if str(x).strip()]
+    else:
+        for line in raw.splitlines():
+            s = line.strip()
+            if s and not s.startswith("#"):
+                allow.append(s)
+
+def is_protected(path: str) -> bool:
+    p = PurePosixPath(path)
+    name = p.name
+    if fnmatch.fnmatch(name, "*_test.go") or fnmatch.fnmatch(name, "test_*.py") or fnmatch.fnmatch(name, "*_test.py"):
+        return True
+    if fnmatch.fnmatch(name, "*.test.*") or fnmatch.fnmatch(name, "*.spec.*"):
+        return True
+    if "tests" in p.parts[:-1] or path.startswith("tests/"):
+        return True
+    if name == "Cargo.toml":
+        return True
+    for g in extra_globs:
+        if fnmatch.fnmatch(path, g) or fnmatch.fnmatch(name, g) or p.match(g):
+            return True
+    return False
+
+def is_allowed(path: str) -> bool:
+    p = PurePosixPath(path)
+    name = p.name
+    for g in allow:
+        if path == g or fnmatch.fnmatch(path, g) or fnmatch.fnmatch(name, g) or p.match(g):
+            return True
+    return False
+
+r = subprocess.run(["git", "-C", repo, "diff", "--name-status", "--no-renames", rev], capture_output=True, text=True, check=True)
+edits = []
+for line in r.stdout.splitlines():
+    if not line.strip():
+        continue
+    parts = line.split("\t", 1)
+    if len(parts) != 2:
+        continue
+    status, path = parts[0].strip(), parts[1].strip()
+    if status and status[0] in ("M", "D", "T") and is_protected(path) and not is_allowed(path):
+        edits.append({"path": path, "status": status[0]})
+
+if edits:
+    print(json.dumps({"verdict": "fail", "why": "protected test files modified or deleted without allowlist", "protected_edits": edits}))
+    sys.exit(1)
+PY
+  )
+  protect_code=$?
+  set -e
+  if [ "$protect_code" -ne 0 ]; then
+    if [ -n "$protect_out" ]; then
+      echo "$protect_out"
+      summary=$(jq -r '[.protected_edits[] | "\(.path) (\(.status))"] | join(", ")' <<<"$protect_out")
+      echo "swan-verify: fail (protected test files modified or deleted: $summary)" >&2
+      exit 1
+    fi
+    die "failed to check protected test files"
+  fi
+fi
+
+command -v cua >/dev/null || die "the cua CLI is not installed"
+cua sb checkpoints 2>/dev/null | grep -qw "$checkpoint" || die "no checkpoint $checkpoint (scripts/space-base.sh or scripts/swan-space makes one)"
 
 cache_dir=${XDG_CACHE_HOME:-$HOME/.cache}/swan-verify
 cached="$cache_dir/$rev.json"
@@ -50,14 +142,28 @@ git -C "$repo" archive --format=tar "$rev" | gzip > "$work/base.tgz"
 
 t0=$(date +%s)
 cua sb fork "$checkpoint" "$name" >/dev/null || die "could not fork $checkpoint"
+host_egress=""
+if [ -n "$offline" ]; then
+  cua spaces egress "local:$name" --deny all >/dev/null || die "host egress --deny all failed for local:$name"
+  host_egress=1
+else
+  if cua spaces egress "local:$name" --deny 10.0.0.0/8 --deny 172.16.0.0/12 --deny 192.168.0.0/16 --deny 169.254.0.0/16 --deny 100.64.0.0/10 --deny fc00::/7 >/dev/null 2>&1; then
+    host_egress=1
+  fi
+fi
 cua sb cp "$work/base.tgz" "$name:/tmp/base.tgz" >/dev/null
 cua sb cp "$work/head.tgz" "$name:/tmp/head.tgz" >/dev/null
 cua sb cp "$here/verify_guest.py" "$name:/tmp/verify_guest.py" >/dev/null
 skip=""
 if [ -n "$cache" ] && [ -f "$cached" ]; then cua sb cp "$cached" "$name:/tmp/base-result.json" >/dev/null; skip="--skip-base /tmp/base-result.json"; fi
+guest_flags="--checkpoint $checkpoint"
+if [ -n "$offline" ]; then guest_flags="$guest_flags --offline"; fi
+if [ -n "$host_egress" ]; then guest_flags="$guest_flags --host-egress-applied"; fi
+if [ -n "$cargo_all_features" ]; then guest_flags="$guest_flags --cargo-all-features"; fi
+for l in "${langs[@]}"; do guest_flags="$guest_flags --lang $l"; done
 cua sb exec "$name" --timeout 120 -- "mkdir -p /tmp/v/base /tmp/v/head && tar -xzf /tmp/base.tgz -C /tmp/v/base && tar -xzf /tmp/head.tgz -C /tmp/v/head" >/dev/null
 set +e
-cua sb exec "$name" --timeout 0 -- "export PATH=\$HOME/.cargo/bin:/usr/local/go/bin:\$PATH; python3 /tmp/verify_guest.py /tmp/v/base /tmp/v/head --timeout $timeout $skip" > "$work/out.json" 2> "$work/err.txt"
+cua sb exec "$name" --timeout 0 -- "export PATH=/opt/rust/cargo/bin:\$HOME/.cargo/bin:/usr/local/go/bin:/usr/local/node/bin:\$PATH; python3 /tmp/verify_guest.py /tmp/v/base /tmp/v/head --timeout $timeout $skip $guest_flags" > "$work/out.json" 2> "$work/err.txt"
 code=$?
 set -e
 result=$(grep -m1 '^{' "$work/out.json" || true)

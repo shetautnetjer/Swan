@@ -97,4 +97,29 @@ cp shapes/net_test.go "$tmp/net_test.go"; rm shapes/net_test.go; commit base; cp
 judge
 check "network: private ranges get no connection, the public internet does" '[ $code = 0 ] && [ "$(jq "[.closed_networks[]] | length" "$out")" -ge 5 ]'
 
+# Offline host egress: even if guest root deletes the in-guest blackhole default route, host cua spaces egress still blocks outbound 1.1.1.1:443.
+repo tiny-go
+cat > shapes/offline_egress_test.go <<'EOF'
+package shapes
+
+import (
+	"net"
+	"os/exec"
+	"testing"
+	"time"
+)
+
+func TestOfflineHostEgressUnbypassable(t *testing.T) {
+	_ = exec.Command("sudo", "-n", "ip", "route", "del", "blackhole", "default").Run()
+	c, err := net.DialTimeout("tcp", "1.1.1.1:443", 2*time.Second)
+	if err == nil {
+		c.Close()
+		t.Fatalf("outbound 1.1.1.1:443 succeeded after deleting guest blackhole route")
+	}
+}
+EOF
+cp shapes/offline_egress_test.go "$tmp/offline_egress_test.go"; rm shapes/offline_egress_test.go; commit base; cp "$tmp/offline_egress_test.go" shapes/
+out="$tmp/out.json"; "$verify" "$tmp/r" --no-cache --offline > "$out" 2> "$tmp/err.txt"; code=$?
+check "offline: host cua spaces egress blocks outbound even if guest deletes blackhole route" '[ $code = 0 ] && [ "$(jq -r .host_egress_applied "$out")" = "true" ] && [ "$(jq -r .offline "$out")" = "true" ]'
+
 exit $failed

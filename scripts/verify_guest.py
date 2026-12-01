@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """The verify gate's guest side (docs/superpowers/specs/2026-11-27-verify-gate.md): runs inside the throwaway microVM.
 
-verify_guest.py <base-dir> <head-dir> [--timeout S] [--skip-base FILE]
+verify_guest.py <base-dir> <head-dir> [--timeout S] [--skip-base FILE] [--checkpoint NAME] [--offline]
 
-Closes the private networks, then for each language found in <head-dir> runs the repo's own build, type check and
+Closes the private networks (and all outbound network when --offline is set), then for each language found in <head-dir> runs the repo's own build, type check and
 tests in <base-dir> and in <head-dir>, and prints one JSON object: what fails in head and not in base (new), what failed
 in base and not in head (fixed), and how many failed in both. The repo is trusted here: its build scripts run, its
 dependencies are fetched. --skip-base reads base results saved by an earlier run (a cache on the host) instead.
 """
-import json, os, re, shutil, subprocess, sys, time
+import argparse, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 # Private, link-local and shared address space: a blackhole route each, so nothing in the repo reaches the LAN or the
@@ -16,9 +16,10 @@ from pathlib import Path
 PRIVATE = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"]
 PRIVATE6 = ["fc00::/7"]
 SWAN = Path("/home/cua/Work/Swan")
+LOW_DISK_BYTES = 12 * 1024 * 1024 * 1024
 
 
-def close_private_networks() -> list[str]:
+def close_private_networks(offline: bool = False) -> list[str]:
     done = []
     for net in PRIVATE:
         r = subprocess.run(["sudo", "-n", "ip", "route", "replace", "blackhole", net], capture_output=True, text=True)
@@ -28,6 +29,14 @@ def close_private_networks() -> list[str]:
         r = subprocess.run(["sudo", "-n", "ip", "-6", "route", "replace", "blackhole", net], capture_output=True, text=True)
         if r.returncode == 0:
             done.append(net)
+    if offline:
+        for cmd, label in (
+            (["sudo", "-n", "ip", "route", "replace", "blackhole", "default"], "0.0.0.0/0"),
+            (["sudo", "-n", "ip", "-6", "route", "replace", "blackhole", "default"], "::/0"),
+        ):
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode == 0:
+                done.append(label)
     return done
 
 
@@ -44,7 +53,28 @@ def run(cmd: list[str], cwd: Path, timeout: int, env: dict | None = None) -> tup
         return 127, str(e), time.time() - t0
 
 
-def languages(tree: Path) -> list[str]:
+def configure_cargo_env(env: dict[str, str]) -> dict[str, str]:
+    env["CARGO_PROFILE_DEV_DEBUG"] = "0"
+    env["CARGO_INCREMENTAL"] = "0"
+    env.setdefault("CARGO_TARGET_DIR", "/tmp/v-cargo-target")
+    return env
+
+
+def has_default_members(tree: Path) -> bool:
+    toml = tree / "Cargo.toml"
+    if not toml.exists():
+        return False
+    text = toml.read_text(errors="replace")
+    m = re.search(r"^\[workspace\](?:(?!^\[).)*?^default-members\s*=", text, re.M | re.S)
+    return m is not None
+
+
+def _is_python_change(path: str) -> bool:
+    name = Path(path).name
+    return path.endswith(".py") or name in ("pyproject.toml", "setup.py", "requirements.txt", "pytest.ini", "setup.cfg")
+
+
+def languages(tree: Path, changed: list[str] | None = None) -> list[str]:
     found = []
     if (tree / "Cargo.toml").exists():
         found.append("rust")
@@ -52,8 +82,10 @@ def languages(tree: Path) -> list[str]:
         found.append("go")
     if (tree / "tsconfig.json").exists():
         found.append("typescript")
-    if any((tree / f).exists() for f in ("pyproject.toml", "setup.py", "requirements.txt", "setup.cfg")) or \
-            any(p for p in tree.glob("**/test_*.py") if "node_modules" not in p.parts):
+    has_root_py = any((tree / f).exists() for f in ("pyproject.toml", "setup.py", "requirements.txt", "pytest.ini", "setup.cfg"))
+    if has_root_py or (changed is not None and any(_is_python_change(f) for f in changed)) or (
+        changed is None and any(p for p in tree.glob("**/test_*.py") if "node_modules" not in p.parts)
+    ):
         found.append("python")
     return found
 
@@ -167,11 +199,16 @@ def rust_packages(tree: Path, changed: list[str]) -> list[str]:
     return sorted(names)
 
 
-def steps_for(lang: str, tree: Path, packages: list[str] = ()):
+def steps_for(lang: str, tree: Path, packages: list[str] = (), all_features: bool = False):
     if lang == "rust":
         # A workspace's crates can need features the others do not (relate tests each crate on its own), so only the
-        # crates the change touches are built and tested, each with every feature it defines.
-        scope = [a for p in packages for a in ("-p", p)] + ["--all-features"] if packages else ["--workspace"]
+        # crates the change touches are built and tested. Omit --workspace when default-members is defined.
+        if packages:
+            scope = [a for p in packages for a in ("-p", p)] + (["--all-features"] if all_features else [])
+        elif has_default_members(tree):
+            scope = []
+        else:
+            scope = ["--workspace"]
         return [("cargo check", ["cargo", "check", *scope, "--all-targets", "--message-format=json"], rust_check, False),
                 ("cargo test", ["cargo", "test", *scope, "--no-fail-fast"], rust_test, True)]
     if lang == "go":
@@ -187,20 +224,48 @@ def steps_for(lang: str, tree: Path, packages: list[str] = ()):
             out.append(("npm test", ["npm", "test", "--silent"], whole("npm test"), True))
         return out
     if lang == "python":
+        out = []
         pyright = SWAN / "tools/node_modules/.bin/pyright"
-        return [("pyright", [str(pyright), "--outputjson", "."], pyright_errors(tree), False),
-                ("pytest", ["/tmp/verify-venv/bin/python", "-m", "pytest", "-q", "-rfE"], pytest_failures, True)]
+        if not pyright.exists():
+            which_pr = shutil.which("pyright")
+            pyright = Path(which_pr) if which_pr else None
+        if pyright is not None:
+            out.append(("pyright", [str(pyright), "--outputjson", "."], pyright_errors(tree), False))
+        venv_py = Path("/tmp/verify-venv/bin/python")
+        py_bin = str(venv_py) if venv_py.exists() else sys.executable
+        out.append(("pytest", [py_bin, "-m", "pytest", "-q", "-rfE"], pytest_failures, True))
+        return out
     return []
 
 
-def prepare(lang: str, tree: Path, timeout: int) -> str | None:
+def prepare(lang: str, tree: Path, timeout: int, offline: bool = False) -> str | None:
     """Fetch what the repo needs (trusted: this is the throwaway VM). A message when it could not."""
     if lang == "rust":
         # The checkpoint's toolchains live in root-owned /opt/rust: the repo's pinned one (rust-toolchain.toml) is
-        # installed by rustup on first use, so the folders go to this user first (a throwaway VM).
-        for d in ("/opt/rust/rustup", "/opt/rust/cargo"):
+        # installed by rustup on first use, and warm checkpoints may also hold root-owned /tmp/v-cargo-target or /root/.cargo.
+        uid_gid = f"{os.getuid()}:{os.getgid()}"
+        target_dir = os.environ.get("CARGO_TARGET_DIR", "/tmp/v-cargo-target")
+        for d in ("/opt/rust/rustup", "/opt/rust/cargo", target_dir):
             if os.path.isdir(d) and not os.access(d, os.W_OK):
-                subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", d], capture_output=True)
+                subprocess.run(["sudo", "-n", "chown", "-R", uid_gid, d], capture_output=True)
+        if subprocess.run(["sudo", "-n", "test", "-d", "/root/.rustup/toolchains"], capture_output=True).returncode == 0:
+            subprocess.run(["sudo", "-n", "chmod", "a+rx", "/root"], capture_output=True)
+            subprocess.run(["sudo", "-n", "chown", "-R", uid_gid, "/root/.rustup"], capture_output=True)
+            os.environ["RUSTUP_HOME"] = "/root/.rustup"
+        elif os.path.isdir("/opt/rust/rustup/toolchains"):
+            os.environ.setdefault("RUSTUP_HOME", "/opt/rust/rustup")
+        if os.path.isdir("/opt/rust/cargo/bin") and "/opt/rust/cargo/bin" not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = f"/opt/rust/cargo/bin:{os.environ.get('PATH', '')}"
+        if not (Path.home() / ".cargo" / "registry").exists() and (
+            subprocess.run(["sudo", "-n", "test", "-d", "/root/.cargo/registry"], capture_output=True).returncode == 0
+        ):
+            subprocess.run(["sudo", "-n", "chmod", "a+rx", "/root"], capture_output=True)
+            subprocess.run(["sudo", "-n", "chown", "-R", uid_gid, "/root/.cargo"], capture_output=True)
+            os.environ["CARGO_HOME"] = "/root/.cargo"
+            if os.path.isdir("/root/.cargo/bin") and "/root/.cargo/bin" not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = f"/root/.cargo/bin:{os.environ.get('PATH', '')}"
+    if offline:
+        return None
     if lang == "typescript" and (tree / "package.json").exists() and not (tree / "node_modules").exists():
         code, out, _ = run(["npm", "install", "--no-audit", "--no-fund", "--silent"], tree, timeout)
         if code != 0:
@@ -217,12 +282,12 @@ def prepare(lang: str, tree: Path, timeout: int) -> str | None:
     return None
 
 
-def judge(tree: Path, langs: list[str], timeout: int, packages: list[str] = ()) -> dict:
+def judge(tree: Path, langs: list[str], timeout: int, packages: list[str] = (), offline: bool = False, all_features: bool = False) -> dict:
     """Every step's result in one tree: its failures by key, and how it ended."""
     result = {"steps": {}, "failures": {}}
     for lang in langs:
-        note = prepare(lang, tree, timeout)
-        for name, cmd, parse, is_test in steps_for(lang, tree, packages):
+        note = prepare(lang, tree, timeout, offline=offline)
+        for name, cmd, parse, is_test in steps_for(lang, tree, packages, all_features=all_features):
             code, out, secs = run(cmd, tree, timeout)
             fails = list(parse(out)) if code is not None else []
             ended = "timeout" if code is None else "ok" if code == 0 else "failed"
@@ -236,25 +301,48 @@ def judge(tree: Path, langs: list[str], timeout: int, packages: list[str] = ()) 
 
 
 def main() -> int:
-    args = sys.argv[1:]
-    timeout = int(args[args.index("--timeout") + 1]) if "--timeout" in args else 600
-    skip_base = args[args.index("--skip-base") + 1] if "--skip-base" in args else None
-    base, head = Path(args[0]), Path(args[1])
-    closed = close_private_networks()
-    # Room for a large repo's two builds (a fork has about 8 GB free): Swan's own .tools (6 GB of indexers and language
-    # servers the gate does not use; tsc and pyright come from tools/node_modules) goes, and both trees share one cargo
-    # target folder, so the second build compiles only what differs. Both are safe in a throwaway VM.
-    shutil.rmtree(SWAN / ".tools", ignore_errors=True)
-    os.environ.setdefault("CARGO_TARGET_DIR", "/tmp/v-cargo-target")
-    langs = languages(head)
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument("base")
+    ap.add_argument("head")
+    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--skip-base", default=None)
+    ap.add_argument("--checkpoint", default="")
+    ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--lang", action="append", default=[])
+    ap.add_argument("--cargo-all-features", action="store_true")
+    ap.add_argument("--host-egress-applied", action="store_true")
+    ns = ap.parse_args()
+    timeout = ns.timeout
+    skip_base = ns.skip_base
+    checkpoint = ns.checkpoint
+    offline = ns.offline
+    base, head = Path(ns.base), Path(ns.head)
+    closed = close_private_networks(offline=offline)
+    if offline:
+        os.environ["CARGO_NET_OFFLINE"] = "true"
+        os.environ["GOPROXY"] = "off"
+        os.environ["NPM_CONFIG_OFFLINE"] = "true"
+        os.environ["PIP_NO_INDEX"] = "1"
+    # Room for a large repo's two builds: only remove Swan's own .tools when running on a legacy swan-test-*
+    # checkpoint and free disk is low. Both trees share one cargo target folder so the second build compiles only
+    # what differs.
+    free_bytes = shutil.disk_usage("/tmp").free
+    if checkpoint.startswith("swan-test-") and free_bytes < LOW_DISK_BYTES:
+        shutil.rmtree(SWAN / ".tools", ignore_errors=True)
+        free_bytes = shutil.disk_usage("/tmp").free
+    configure_cargo_env(os.environ)
+    changed = changed_files(base, head)
+    langs = ns.lang if ns.lang else languages(head, changed=changed)
     if not langs:
-        print(json.dumps({"verdict": "error", "why": "no language the gate knows (Rust, Go, TypeScript, Python) in this tree"}))
+        print(json.dumps({"verdict": "error", "why": "no language the gate knows (Rust, Go, TypeScript, Python) in this tree",
+                          "guest_free_disk_bytes": free_bytes, "guest_free_disk_gb": round(free_bytes / (1024**3), 2)}))
         return 2
-    packages = rust_packages(head, changed_files(base, head)) if "rust" in langs else []
+    packages = rust_packages(head, changed) if "rust" in langs else []
     base_r = json.loads(Path(skip_base).read_text()) if skip_base else None
-    if base_r is None or base_r.get("packages", []) != packages:  # a cached base judged other crates
-        base_r = judge(base, langs, timeout, packages)
+    if base_r is None or base_r.get("packages", []) != packages or base_r.get("langs", []) != langs:
+        base_r = judge(base, langs, timeout, packages, offline=offline, all_features=ns.cargo_all_features)
     base_r["packages"] = packages
+    base_r["langs"] = langs
     # Both trees share one cargo target folder, and cargo decides what to rebuild by file times: so every head file
     # is made newer than the base build just finished. Without it a type error passed (2026-11-27). Dependencies,
     # fingerprinted by content, stay compiled.
@@ -262,7 +350,7 @@ def main() -> int:
     for p in head.rglob("*"):
         if p.is_file() and not p.is_symlink():
             os.utime(p, (now, now))
-    head_r = judge(head, langs, timeout, packages)
+    head_r = judge(head, langs, timeout, packages, offline=offline, all_features=ns.cargo_all_features)
     new = [v for k, v in head_r["failures"].items() if k not in base_r["failures"]]
     fixed = [v for k, v in base_r["failures"].items() if k not in head_r["failures"]]
     timed_out = [s for s, v in head_r["steps"].items() if v["ended"] == "timeout"]
@@ -279,7 +367,9 @@ def main() -> int:
                       "already_failing": len(set(base_r["failures"]) & set(head_r["failures"])),
                       "timed_out": timed_out, "unjudged": unjudged, **({"why": why} if why else {}),
                       "steps": {"base": base_r["steps"], "head": head_r["steps"]},
-                      "closed_networks": closed, "base_result": base_r}))
+                      "closed_networks": closed, "host_egress_applied": ns.host_egress_applied, "offline": offline,
+                      "guest_free_disk_bytes": free_bytes, "guest_free_disk_gb": round(free_bytes / (1024**3), 2),
+                      "base_result": base_r}))
     return 1 if verdict == "fail" else 2 if verdict == "error" else 0
 
 
