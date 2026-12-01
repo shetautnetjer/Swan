@@ -544,7 +544,7 @@ already installed private runtime to that process's PATH passed the retry.
 
 Source and receipt: `docs/evidence/swan-review-completion-2026-11-06.json`.
 Raw CUA evidence was copied to the host at
-`/home/aya-hmw/aya/sandbox/swan-package-candidate-2026-11-06/swan-final-review-evidence-2026-11-06.tar.gz`.
+`<host-sandbox>/swan-package-candidate-2026-11-06/swan-final-review-evidence-2026-11-06.tar.gz`.
 PR #15 tracks source integration. The active executable, trust list and module
 configuration still match their saved hashes; installing a rebuilt package
 remains a separate operation requiring approval. The saved trust-list race,
@@ -3584,3 +3584,21 @@ Found by mining the four-arm experiment's tasks from relate (0 of 87 judged cand
 - pyright's keys use paths relative to the tree, so base and head agree.
 
 tests/verify_gate.sh: 8 of 8. relate: still "could not judge rust" at the commit itself; not yet usable for tasks.
+
+## 2026-12-01T16:33Z: Rust stack (`3f4f590`) landed onto `main` (`ba6868e`) with `trust.txt` parity and path hygiene
+
+Integrated `origin/rust-broke-reasons` (`3f4f590`, containing `#84` `rust-serve` and `#86` `rust-serve-live`) onto `main` (`ba6868e`, preserving `#87` and `#88` `verify-gate`), ported `#85` `trust.txt` cache invalidation into `rust/src/pipeline.rs` (`rust/tests/trust_remaps.rs`), and added a host home path-hygiene check to `scripts/test.sh` (scrubbing two pre-existing paths in `STATUS.md` and `docs/evidence/`).
+
+Verified in `swan-test-v4` microVM:
+- `scripts/space-test.sh` (full Goose + Python + hygiene): exit 0 (58 + 336 checks, 0 failed).
+- `cargo test --release --manifest-path rust/Cargo.toml`: 155 passed, 0 failed (12 ignored requiring external LSPs; `trust_remaps` 2/2, `a_server_does_not_outlive_a_killed_swan` 3/3).
+- `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=bin/swan bin/swan-check`: `mcp`, `maps`, `edit`, `lang`, `structural`, `live`, `game`, `kotlin`, `diag` 0 failed; `trust` 22/22 when outer `SWAN_TRUST_BUILD` is unset.
+- Warm `get_diagnostics(live:true)` on `fixtures/tiny-ts`: cold `0.959 s`, warm `0.001 s`.
+
+Re-measured sealed real-repo probes (untrusted, `SWAN_TRUST_BUILD` unset):
+- `fixtures/tiny-ts` map: Goose `0.879 s` vs Rust `0.860 s` (`0.98x`).
+- `Agent-Reach` map: Goose `4.245 s` vs Rust `3.995 s` (`0.94x`).
+- `Penlight` (Lua): 117 files, 3,833 symbols, 17,796 refs; `Slim` (PHP): `1.152 s`, 125 files, 1,119 symbols, 4,387 refs.
+- `relate` map: `33.792 s`; Rust `swan serve` 5-trial medians: `find_symbol` `0.13 ms`, `find_referencing_symbols` `0.37 ms`, `get_symbol_at` `0.10 ms`, `get_callers` `69.63 ms`.
+
+Limit: `lsp/native/proc.c` prepends `SWAN_TRUST_BUILD=0` ahead of `environ` without deduplicating, while Rust `Command::env` in `serve_forward.rs` merges `vars_os()`, so running `bin/swan-check trust` with outer `SWAN_TRUST_BUILD=1` leaks `1` into the forwarded Goose child for untrusted C# live diagnostics; `serve_forward.rs` is retired in `P1-13a`.

@@ -18,7 +18,7 @@ The stages as they were drawn, what was judged and how are in
 ## State
 | | |
 |---|---|
-| Branch | Stages 0, 1 and 2 are on main. Each later stage is its own branch from main and its own pull request. Nothing of the port is built by `scripts/build.sh`, installed or shipped |
+| Branch | `rust-stack-on-main` integrates `rust-broke-reasons` (`3f4f590`, incl. `#84` and `#86`) onto `main` (`ba6868e`) with `#85` `trust.txt` parity and `scripts/test.sh` path hygiene. `scripts/build.sh` still ships the Goose binary until `P1-15`. |
 | What ships | The Goose program, unchanged. `rust/` is the port |
 | Stage 0 | Done: 47 of 47 wrong calls answered as the Goose build answers them |
 | Stage 1, the store | Done: `index`, `refresh` and 13 of the 14 `query` kinds. The same tables, refusals, staleness and answers as the Goose build `fb8df2a4c199` on four trial repos (STATUS.md has the counts) |

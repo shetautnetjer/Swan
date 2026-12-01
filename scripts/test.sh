@@ -3,6 +3,39 @@
 # and checks that a refresh after edits equals a fresh build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Reject leaked host home paths (/home/<user>/, /Users/<user>/) in tracked or new files.
+python3 - <<'PY'
+import os, re, subprocess, sys
+pat = re.compile(rb'(?:^|[^A-Za-z0-9_./$}-])/(?:home|Users)/([A-Za-z0-9._-]+)/')
+if os.path.exists(".git"):
+    files = [
+        raw.decode("utf-8", "replace")
+        for raw in subprocess.check_output(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard"]).split(b"\0")
+        if raw
+    ]
+else:
+    skip_dirs = {".git", ".tools", "bin", "data", "build", "target", "node_modules", "__pycache__", "lsp", "wings"}
+    files = []
+    for root, dirs, names in os.walk("."):
+        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        for n in names:
+            files.append(os.path.join(root, n).removeprefix("./"))
+hits = []
+for p in sorted(files):
+    if p == "scripts/test.sh" or not os.path.isfile(p):
+        continue
+    with open(p, "rb") as f:
+        data = f.read()
+    if b"\0" in data[:8192]:
+        continue
+    for lineno, line in enumerate(data.splitlines(), 1):
+        for m in pat.finditer(line):
+            if m.group(1) != b"cua":
+                hits.append(f"{p}:{lineno}: {m.group(0).decode('utf-8', 'replace').strip()}")
+if hits:
+    print("path-hygiene: host home paths found:\n" + "\n".join(hits), file=sys.stderr)
+    sys.exit(1)
+PY
 # The fixtures are ours: let indexers and servers run their build files
 # (the trust suite, tests/check/trust_suite.goose, checks what happens without it).
 export SWAN_TRUST_BUILD=1

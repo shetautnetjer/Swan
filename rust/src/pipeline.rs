@@ -1245,24 +1245,43 @@ fn map_main_locked(repo: &[u8], out: &[u8], report: &mut Vec<u8>, clean: bool) -
             }
         }
     }
+    // What an indexer may run and fetch depends on trust (a trusted Go repo's dependencies, a Rust build script, a
+    // virtualenv), so output made under the other trust is not reused: a trusted cobra kept the untrusted map's 0 Go
+    // references until --clean (found 2026-11-27). A map with no record is taken as untrusted.
+    const REUSE_CACHES: [&[u8]; 10] = [
+        b"index-manifest.tsv",
+        b"tsc-files.txt",
+        b"tsc-program.txt",
+        b"tsc-projects.txt",
+        b"typescript-chunks.txt",
+        b"typescript-shared.txt",
+        b"typescript-files.tsv",
+        b"typescript-layers.txt",
+        b"python-files.tsv",
+        b"python-pieces.tsv",
+    ];
+    let trust_now: &[u8] = if trusted { b"trusted" } else { b"untrusted" };
+    let mut trust_was: Vec<u8> = Vec::new();
+    if !sys::read_file(&[out, b"/trust.txt"].concat(), &mut trust_was) {
+        trust_was.extend_from_slice(b"untrusted");
+    }
+    if !clean && sys::file_exists(&old_db) && trust_was != trust_now {
+        report.extend_from_slice(b"trust changed since the last map (");
+        report.extend_from_slice(&trust_was);
+        report.extend_from_slice(b" to ");
+        report.extend_from_slice(trust_now);
+        report.extend_from_slice(b"): the indexes are made again\n");
+        for name in REUSE_CACHES {
+            sys::delete_file(&[out, b"/", name].concat());
+        }
+    }
     // Invalidate reuse metadata under the same stable writer lock. Never remove
     // the database or its lock: readers keep their snapshot until atomic publish.
     // Defer replacement metadata until publication, so failure/interruption
     // cannot make a later ordinary map trust unfinished indexer output.
     let mut cache = Cache { clean, out: out.to_vec(), pending: Vec::new() };
     if clean {
-        for name in [
-            &b"index-manifest.tsv"[..],
-            b"tsc-files.txt",
-            b"tsc-program.txt",
-            b"tsc-projects.txt",
-            b"typescript-chunks.txt",
-            b"typescript-shared.txt",
-            b"typescript-files.tsv",
-            b"typescript-layers.txt",
-            b"python-files.tsv",
-            b"python-pieces.tsv",
-        ] {
+        for name in REUSE_CACHES {
             let path = [out, b"/", name].concat();
             if !(!sys::file_exists(&path) || sys::delete_file(&path)) {
                 report.extend_from_slice(&[b"cannot invalidate clean rebuild cache: ", &path[..]].concat());
@@ -3057,6 +3076,7 @@ fn map_main_locked(repo: &[u8], out: &[u8], report: &mut Vec<u8>, clean: bool) -
     }
     index_main_locked(out, &db, repo, !clean && sys::file_exists(&db), report);
     sys::write_file(&flat_marker, &scips_packed);
+    sys::write_file(&[out, b"/trust.txt"].concat(), trust_now);
     let mut docs: Vec<u8> = Vec::new();
     sys::read_file(&[out, b"/documents.tsv"].concat(), &mut docs);
     note_indexed(&docs, &mut idx_new);
