@@ -218,11 +218,15 @@ impl SwanServer {
             return res;
         }
         let is_read = serve_read::is_read_tool(name);
+        let is_edit = matches!(
+            name,
+            "replace_symbol_body" | "insert_after_symbol" | "insert_before_symbol" | "rename_symbol"
+        );
         let is_broke = name == "what_broke";
         let is_wings = serve_wings::is_wings_tool(name);
         let is_live = (name == "find_implementations" || name == "get_diagnostics")
             && args.get("live").and_then(serde_json::Value::as_bool) == Some(true);
-        if !is_read && !is_broke && !is_wings {
+        if !is_read && !is_edit && !is_broke && !is_wings {
             return CallToolResult::error(vec![ContentBlock::text(format!(
                 "unknown tool: {name}"
             ))]);
@@ -332,6 +336,32 @@ impl SwanServer {
                 None => CallToolResult::error(vec![ContentBlock::text(format!(
                     "not yet in the Rust server: {name}"
                 ))]),
+            };
+        }
+        if is_edit {
+            snap.end_tx();
+            let _ = snap.db.exec(b"PRAGMA busy_timeout = 5000;");
+            let mut out = Vec::new();
+            let name_path = args.get("name_path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+            let rel = args.get("relative_path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+            let ok = if name == "rename_symbol" {
+                let new_name = args.get("new_name").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                let apply = args.get("apply").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                crate::edit::rename_symbol(&snap.db, &snap.fresh, name_path, rel, new_name, apply, &mut out)
+            } else {
+                let mode = match name {
+                    "replace_symbol_body" => crate::edit::EditMode::Replace,
+                    "insert_after_symbol" => crate::edit::EditMode::After,
+                    _ => crate::edit::EditMode::Before,
+                };
+                let body = args.get("body").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                crate::edit::edit_symbol(&snap.db, &snap.fresh, mode, name_path, rel, body, &mut out)
+            };
+            let text = String::from_utf8_lossy(&out).into_owned();
+            return if ok {
+                CallToolResult::success(vec![ContentBlock::text(text)])
+            } else {
+                CallToolResult::error(vec![ContentBlock::text(text)])
             };
         }
         let mut out = Vec::new();

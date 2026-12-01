@@ -3643,3 +3643,12 @@ Checked:
 - Live `scripts/swan-space doctor --json`: `ok: true` (`dev-firecracker`, `re-qemu`).
 - Live `scripts/swan-space fork swan-space-dev-base p2-smoke --offline`: `1.1.1.1:443` refused (`OSError: [Errno 101] Network is unreachable`) even after `sudo -n ip route del blackhole default` inside guest.
 - 5-trial `fork --offline` wall time: `[0.416, 0.414, 0.404, 0.407, 0.400]`, median `0.407 s`.
+
+## 2026-12-01T22:24Z: port symbol editing and `rename_symbol` to Rust (`P1-9`)
+
+Ported `Target`, `EditMode`, `resolve_target`, `shift_span`, `end_of`, `used_by`, `edit_symbol`, and `rename_symbol` (including method-family and Python class-attribute-family recursive CTEs) from `src/edit.goose` into `rust/src/edit.rs`. Dispatched `replace_symbol_body`, `insert_after_symbol`, `insert_before_symbol`, and `rename_symbol` natively in `rust/src/serve.rs` (releasing the read snapshot via `snap.end_tx()` and setting `PRAGMA busy_timeout = 5000`), removed those 4 tools from `rust/src/serve_forward.rs`, and added `rust/tests/edit_symbols.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 163 passed, 0 failed (12 ignored requiring external LSPs; `edit_symbols` 3/3 with `SWAN_GOOSE_SERVE` unset, `serve` 32/32, `serve_repo` 30/30, `serve_forward` `is_forwarded_tool_matches_exact_six_tools`).
+- `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=bin/swan bin/swan-check edit`: 16/16 passed.
+- `fixtures/tiny-ts` `rename_symbol` latency (native Rust `bin/swan-rs`): plan `1.07 ms`, apply `8.36 ms`.
