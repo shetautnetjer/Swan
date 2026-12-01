@@ -2003,6 +2003,872 @@ Checked on `4b22745`:
 Limit: this entry is one commit after the tree that was tested; that
 commit changes STATUS.md and HANDOFF.md only.
 
+## 2026-11-22T06:39Z: stage 4 of the port begun: the two indexer patches in Rust, the same bytes
+
+What was missing: the Rust program answered `swan scip-python-patch` and
+`swan scip-typescript-patch` with exit 70, "not carried over yet".
+
+Changed (branch `rust-stage-4`, on `rust-stage-3`):
+- `rust/src/pypatch.rs` carries the sites of src/pypatch.goose (the
+  reachability memo for pyright-internal.js, the package and Python-version
+  fix for scip-python.js) and how a file is patched: every site exactly
+  once or nothing, the whole file replaced by rename.
+- `rust/src/tspatch.rs` carries the sites of src/tspatch.goose (stable
+  names in FileIndexer.js).
+- The sites, 26 strings, were copied from the Goose sources by a script,
+  not by hand.
+- `sys.rs`: `write_file_atomic`, Goose's: a new file beside the old,
+  flushed, renamed over it.
+- Not carried yet: the three functions that make sure of a patch before a
+  map runs an indexer. They come with the map.
+
+Checked, Goose program built from this branch against the Rust program:
+
+| Judge | Result |
+|---|---|
+| `port-patch.sh` | 105 of 105 the same: each of the three files with and without its patch, patched and reverted; every site twice, one site twice, half a file, an empty one, one that holds only the mark; a file that is not there, a folder, a link, a name with a space, a folder that cannot be written; each text under the others' names |
+| What is compared | what is printed, the exit code, the file's bytes, its permissions, and that nothing is left beside it |
+| `port-prove-patch.py` | 29 of 29 breaks caught, on the first run |
+| Permissions | the replaced file takes the same permissions in both under four umasks (000, 002, 027, 077), whatever the old file had |
+
+Also found: the line the suite ends on, `typescript test: exit 127 after 0
+ms`, is the account `run_step` (src/run.goose) writes for a step that
+could not be started: a step labelled `typescript test` whose program was
+not found. Which check starts it was not looked into.
+
+Limits:
+- Three things have no break because neither command can show them; the
+  prover lists them. A folder that cannot be written only shows when the
+  judge does not run as root.
+- The judge needs the indexers' files in tools/node_modules
+  (`scripts/fetch-tools.sh`); without them it stops with exit 2.
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-22T06:49Z: stage 4: running a step, `swan trust` and `swan doctor` in Rust
+
+What was missing: the Rust program answered `swan trust` and `swan doctor`
+with exit 70, and could start a program only to read its output
+(`rustup show home`).
+
+Changed (branch `rust-stage-4`):
+- `sys::run`, native/swan_sys.c's `swan_run`: a step's own variables set
+  over the caller's, its program looked up on the PATH it will have, each
+  folder tried in order, nothing to read, a group of its own, what it
+  prints and what it complains of kept apart, one deadline for its output
+  and its exit, the whole group ended at the deadline.
+- `rust/src/run.rs` carries src/run.goose: Swan's home (the folder above
+  `bin/`) and `run_step`, which writes a step's account.
+- `rust/src/pipeline.rs`, begun: `swan trust` (the list in
+  `data/trusted-repos`). `swan doctor` is in `main.rs`, as in
+  src/swan.goose.
+- `scripts/port-compare.sh` takes the time off every step's account.
+
+Checked, Goose program built from this branch against the Rust program:
+
+| Judge | Result |
+|---|---|
+| `port-run.sh` | 53 of 53 the same |
+| `trust` | 15 cases: a first repo, the same again, a second, a longer name, a link, slashes, a space, a file, a repo that is not there; a list with no line end, with a longer name, with empty lines; `data` a file, not to be written, the list a folder |
+| How a step is run, through a made-up `mkdir` | what it is given (two arguments, the folder, PATH, a variable, nothing to read); exit 3 with a long account; 599, 600 and 601 bytes of error text; text that is not UTF-8; three megabytes on each stream; signals 9 and 15; no such program, one that may not be run, a folder of that name, one with no `#!` line (alone, and before one that runs), the first folder of PATH that has it |
+| The deadline | three cases wait for it in each program: a step that never ends, one that closes its output and goes on, one that ends and leaves a child holding its output. Each program must take 9 to 15 seconds, and nothing the step started may be left running |
+| `doctor` | 10 ways of asking the real one; a made-up one for what it is given (its arguments, its folder, PATH once, `-I`), exit 5, two megabytes on each stream, signal 9; python3 from the step's own PATH, not the caller's |
+| `port-prove-run.py` | 39 of 39 breaks caught |
+| Earlier judges | `port-patch.sh` 105 of 105, `port-syntax.sh` 57 of 57, `port-stamp.sh` 82 of 82, wrong calls 47 of 47 |
+
+One difference, kept: with an empty PATH `swan_run` looks nowhere and
+names an error left over from before ("Invalid argument"); the Rust
+program says "No such file or directory". Exit 127 in both
+(docs/rust-port.md, "What differs").
+
+Limits:
+- Four things `trust` and `doctor` cannot show have no break; the prover
+  lists them. Among them `doctor`'s own deadline of a minute.
+- The judge takes about a minute, for the three deadline cases;
+  `PORT_RUN_QUICK=1` leaves them out.
+- Cases that need a folder or a file that cannot be written only show
+  when the judge does not run as root.
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-22T07:26Z: stage 4: reading JSON, and the opening of `swan map`, in Rust
+
+What was missing: the Rust program answered `swan map` with exit 70 before
+doing anything, and could not read JSON.
+
+Changed (branch `rust-stage-4`):
+- `rust/src/json.rs`: Goose's own JSON reader, the part Swan uses. It takes
+  and refuses the same texts, and reads strings, booleans and integers.
+- `rust/src/seal.rs` (a step run through `bin/eggshell`), `wings.rs`
+  (where spread-wings is), `survey.rs` (the survey, kept as survey.json,
+  and the report's "projects:" lines).
+- `walk.rs`: asking git, sealed, which folders it ignores; kept as
+  git-ignored.txt and git-ignored-all.txt.
+- `pipeline.rs`: the opening of a map. The map folder and its lock, trust,
+  the languages a repo holds, a virtualenv, the survey, a clean map
+  refused for another repo, an older map rebuilt, the mark of when the
+  map began. Then the Rust map prints what it has said so far and stops
+  with exit 70: the jobs, the indexers and the rows are not carried.
+
+Checked, Goose program built from this branch against the Rust program:
+
+| Judge | Result |
+|---|---|
+| `port-json.sh` | 159 of 159 texts read the same: 150 made up (67 of them JSON), 9 files of the repo |
+| `port-prove-json.py` | 23 of 23 breaks caught (the first run: 22, and one not judged; below) |
+| `port-map.sh` | 72 of 72 the same in the part of a map that is carried: 15 kinds of repo for the languages, 7 for a virtualenv and trust, 7 for what git ignores, 21 for the survey (18 with a made-up spread-wings), 14 for an older or a clean map, 8 fixtures |
+| What is compared | the lines of the report the carried part writes, all of them and no others; the start of standard error; the four files written by then, and three a clean or an older map removes; when both end the same way (a refusal), all that is said, the exit code and the whole map folder |
+| `port-prove-map.py` | 74 of 74 breaks caught (the first run: 69 of 74; below) |
+| Earlier judges | `port-run.sh` 53 of 53, `port-patch.sh` 105 of 105, `port-syntax.sh` 57 of 57, `port-stamp.sh` 82 of 82, `port-pattern.sh` 182 of 182, wrong calls 47 of 47, `cargo test` 9 passed |
+
+Where a judge was wrong first:
+- The JSON prover's comparisons each built the Goose dumper again, at
+  once, over each other; one could not compare. Built once and kept now.
+- The map judge's first run had 53 of 61. All 8 were its own rules (a file
+  a Python map writes later was watched; Goose's error wrapper was taken
+  off the first line only).
+- The map prover's first run caught 69 of 74. The judge took the Rust
+  program's report for right when it was the start of the Goose program's,
+  so a last line left out went unseen (two breaks); now the lines the
+  carried part writes are named, and must be there, all and no others.
+  Three more breaks had no case of their own: an older map with cached
+  lists beside it, and a project whose folder is itself an ignored one.
+
+Limits:
+- A map is not made by the Rust program yet. The judge compares the part
+  that is carried, and says so in its head.
+- What trust adds to the seal is not shown by the carried part: the survey
+  is never run trusted. Two other things have no break; the prover lists
+  them.
+- The judge keeps the Goose program's side in `build/port-map/` (about
+  400 MB, mostly links to the checkout's indexers) and runs the made-up
+  repos with `SWAN_TRUST_BUILD=1` in four cases, which loosens the seal
+  for those repos alone. Nothing else is trusted.
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-22T07:49Z: stage 3 on main (#78); stage 4: the content stamps of `swan map` in Rust
+
+On the owner's word ("merge continue"): #78, stage 3, was merged into main
+(`245fb7e`), and main was merged into `rust-stage-4` (`7e0647a`). main's
+tree was the commit this branch stood on, so the branch's tree is as it
+was. A note of the review on #78 was taken up: the judges looked for a
+repo given by a relative path from the repository, not from where they
+were started.
+
+What was missing: the Rust map stopped at the mark of when it began.
+
+Changed: `rust/src/pipeline.rs` carries the map as far as line 1163 of
+src/pipeline.goose. The folder of kept texts; each file's stamp, from
+content-stamps.tsv when its size and time are as noted there, else from
+the workers' lines, else by reading it; which files changed only in
+comments or layout since they were indexed, and which must be indexed
+again because the text their rows came from is unknown or lost.
+`index_lines` is in `change.rs`. Then the Rust map stops, as before, with
+exit 70.
+
+Checked, Goose program built from this branch against the Rust program:
+
+| Judge | Result |
+|---|---|
+| `port-map.sh` | 98 of 98 the same in the part of a map that is carried |
+| The stamps' cases | 26: 300 files (4 workers by the usual floor; 3 asked for; one job; a second map of them, where none is stamped again), workers and threads on two files, a map again, a clean one, a comment changed, code changed, a file added, a comment changed with the time kept and with the size kept, the kept texts gone, the indexed text unknown, a record cut short, no record, a stamp that is no number, and four where Swan had moved the rows itself |
+| `port-prove-map.py` | 99 of 99 breaks caught, the first time it was run |
+| Earlier judges | `port-json.sh` 159 of 159, `port-run.sh` 53 of 53, `port-patch.sh` 105 of 105, `port-syntax.sh` 57 of 57, `port-stamp.sh` 82 of 82, `port-pattern.sh` 182 of 182, `port-plan.sh` 443 of 443, `port-trees.sh` 95 of 95 files, `cargo test` 9 and 2 passed. `port-store.sh` and `port-tables.sh` (stages 0 and 1, which take a flattened folder or a map) were not run again |
+
+Jev's judgement of the port's state, asked for by the owner (one call,
+1,927 tokens in, 234 out; docs/rust-port.md, "Found while porting", has
+every answer): the evidence that the carried commands behave the same,
+3.67 of 4; a byte comparison should not be replaced by a model, 0.11 that
+it should; go on with the map in order, 98%. Evidence, not decisions: it
+judged a summary the working agent wrote.
+
+Limits:
+- A map is still not made by the Rust program.
+- The lines for content-stamps.tsv are gathered and not yet written: that
+  file is written at the end of a map. The prover lists this and two more
+  things the carried part cannot show.
+- Two of the first 16 "differences" of this part were the judge's own
+  (its pattern, and a Python list it watched on repos that have Python).
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-22T09:21Z: stage 4: TypeScript's config, tsc's list and the projects of a repo in the Rust map
+
+What was missing: the Rust map stopped after the content stamps.
+
+Changed: `rust/src/pipeline.rs` carries the map to line 1449 of
+src/pipeline.goose. It asks tsc whether the repo's tsconfig can be read,
+and says so and writes Swan's own config when it cannot; makes sure of the
+indexer's patch (`ensure_scip_typescript_patch`, now in `tspatch.rs`);
+works out how many places TypeScript may split into; asks tsc for its
+files and their roots, or uses the list it kept, under a key of the files'
+names and the configs' contents; and gives each file to the config that
+owns it (`rust/src/tsproj.rs`, new, from src/tsproj.goose). With it came
+what a child is given to run with (`child_env`), `jobs_limit`,
+`ts_root_listing` and `lang_fingerprint`. Then the Rust map stops, as
+before, with exit 70.
+
+The judge was reworked to stay quick with tsc in it: cases run side by
+side, each from a made-up home of its own; the Goose program's answers are
+kept case by case, so a change to how the judge compares maps nothing
+again; tsc can be a made-up program that says what a case needs.
+
+What the prover found. Its first run on this part caught 203 of 214. Eight
+of the eleven were one hole: a Rust program that did not ask tsc where the
+Goose program does passed, because the judge accepted standard error that
+was only the start of the Goose program's. The steps a part accounts for
+are compared whole now. Two were cases that did not single their rule out,
+and one was no break at all (docs/rust-port.md, "Found while porting").
+
+Seen in Swan itself, and carried as it is (for the owner, after the port):
+a repo with no tsconfig of its own never has its TypeScript split or
+layered. tsc does not name the files of Swan's own config, whose `include`
+is an absolute path, so the list is asked for on every map and never used.
+
+Checked, Goose program built from this branch against the Rust program:
+
+| Judge | Result |
+|---|---|
+| `port-map.sh` | 229 of 229 the same in the part of a map that is carried; twelve seconds with the Goose program's answers kept, three minutes without |
+| The new cases | 131: real configs (read, not read, empty, a missing type library, another name); when tsc is asked at all (jobs, the floor of files, the places Python, cargo, Java, C and CUDA take); the indexer's patch in a home (missing, marked, stale mark, no indexer, half an indexer, turned off); the kept lists (again, clean, an older Swan's, another key, and seven repos changed after a first map); the projects of a repo (named folders, a chain of configs, ones tsc cannot read, a file two configs list, two configs in one folder, Swan's own config at the root, the limit of 64); 29 sets of answers from a made-up tsc; 15 of what a child is given |
+| `port-prove-map.py` | 256 of 256 breaks caught: 254 in a run of them all, and the two it missed by the case added for them (the other 254 were not run again after that case went in) |
+| Earlier judges | `port-json.sh` 159 of 159, `port-run.sh` 53 of 53, `port-patch.sh` 105 of 105, `port-syntax.sh` 57 of 57, `port-stamp.sh` 82 of 82, `port-pattern.sh` 182 of 182, `port-plan.sh` 443 of 443, `port-trees.sh` 95 of 95 files, `cargo test` 9 and 2 passed |
+
+Limits:
+- A map is still not made by the Rust program.
+- What this part works out for the parts to come is not judged yet: the
+  fingerprint of TypeScript's files, the words scip-typescript is started
+  with, how many chunks beyond "none, one or more", which files are left
+  to the root. The prover lists these.
+- This machine has no clang++ on /usr/local/bin:/usr/bin:/bin and has
+  Swan's JDK; on one that differs, the cases of the stand-in clang++ and of
+  the JDK say something else (both programs alike) and their breaks may
+  not be caught.
+- Cases that leave the number of jobs to the machine need 6 GB of memory
+  free to ask tsc at all.
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-22T16:48Z: stage 4: TypeScript's chunks and layers in the Rust map, and Goose's sort (the map's prover not yet run)
+
+What was missing: the Rust map stopped once each TypeScript file had its
+config.
+
+Changed: `rust/src/pipeline.rs` carries the map to line 1739 of
+src/pipeline.goose, the end of TypeScript. A project is cut into chunks by
+size (`plan_ts`), each project of several by itself with its part of the
+room; the last map's plan is kept while it holds the same files; what the
+chunks share (the configs, package.json, the indexer, the declaration
+files, the files tsc compiles that are no roots) is fingerprinted, and
+each chunk by its files; an index is kept while the last map's record
+names it with that fingerprint, and the report says "reused (no changes)";
+the files changed since the last map, with the files that use what they
+define (read from the last map's rows), are indexed as a layer over the
+chunks while the layers cover no more than a quarter of the files and are
+no more than six. The jobs are listed and the config of each chunk and
+layer written. Nothing runs them yet: the Rust map stops there, as before,
+with exit 70.
+
+Goose's sort came with it (`rust/src/gsort.rs`, new, from Goose's own
+`stdlib/std.goose`). It is unstable, and the plan holds the order it leaves
+files of one size in: twelve keys `3 1 2 1 3 1 2 1 3 1 2 1` come out of it
+as places `1 9 3 5 7 11 10 2 6 0 8 4`, and out of a stable sort as `1 3 5 7
+9 11 2 6 10 0 4 8`. It has a judge of its own, `scripts/port-sort.sh`
+(with `scripts/port-sort.goose` and `rust/src/bin/port-sort.rs`), and a
+prover, `scripts/port-prove-sort.py`.
+
+Not done: the map's prover has not run on this tree. It has 371 breaks,
+115 of them new for this part, and every one fits the source; a run of the
+new ones was stopped part-way when the session was ended on the owner's
+word. Until it has run, the 88 new cases are not shown to catch what they
+were made for. HANDOFF.md has it as the first thing to do.
+
+What the sort's prover found. Its first run caught 29 of 31. One miss was
+no break (a list of ten sorted the long way round comes out the same). The
+other showed that the lists made to reach the heapsort never did: lists
+that defeat a plain quicksort look already in order to Goose's sort, which
+checks that first. The lists were remade, and 333 now reach it.
+
+Seen on the way, in what is on main, and not mended here: a statement
+written over several lines that SQLite cannot prepare is said by the Rust
+program with one empty line more than by the Goose program, because the
+Rust copies of those texts (stages 1 to 3) end with a line end and Goose's
+texts do not. Seen with `query <db> impls a` and `callers a` on a map whose
+`relationships` table was dropped. It is its own change on its own branch
+(docs/rust-port.md, "Next").
+
+The judge learned three things. A copy of a map says where its own indexes
+are, so its second maps never kept an index before: the copy's record is
+now moved with it, and "reused (no changes)" is compared. The config of
+every chunk and layer is compared, wherever either program writes one. And
+where both programs refuse a map, the record of indexes is compared with
+each program's own folder taken out of it.
+
+Checked, Goose program built from this branch against the Rust program:
+
+| Judge | Result |
+|---|---|
+| `port-sort.sh` | 7,718 of 7,718 lists in the same order (7,268 with equal keys, 333 that reach the heapsort); under a second |
+| `port-prove-sort.py` | 30 of 30 breaks caught |
+| `port-map.sh` | 317 of 317 the same in the part of a map that is carried; four and a half minutes when the Goose program maps every case, seconds after |
+| The new cases | 88: a project cut for two, three and four indexers at once, and as one chunk; files of one size; empty files; eight sources and seven; a reference at the edge of a source's first 4096 bytes; what tsc lists that is no source of the repo (a made-up tsc); several projects with one, two, four and eight places; and second maps of 16 repos changed after a first map (code, a comment, a file more, a file gone, package.json, a declaration file, a helper outside the config, four files and five, two changes in a row, two projects), with the record of indexes, the kept plan, the layers and the stamps each altered in the ways a rule turns on |
+| `port-prove-map.py` | Not run. 371 of 371 breaks fit the source (`--fit`); the 256 of before were last all caught at `8dd4821` |
+| Earlier judges | `port-json.sh` 159 of 159, `port-run.sh` 53 of 53, `port-patch.sh` 105 of 105, `port-syntax.sh` 57 of 57, `port-stamp.sh` 82 of 82, `port-pattern.sh` 182 of 182, `port-plan.sh` 443 of 443, `port-trees.sh` 95 of 95 files, `cargo test` 9 and 2 passed |
+
+Limits:
+- A map is still not made by the Rust program.
+- The map's prover has not run on this part (above).
+- What each job is to run and the record of the indexes are worked out and
+  not judged yet: the jobs are first run, and the record first written, in
+  parts still to be carried. That an index is kept is judged, by the line
+  that says so.
+- With Swan's own config at the root (a repo with none it can read), the
+  fingerprint of what the chunks share takes in the path of the map
+  folder, which each program has its own of: there the judge asks only
+  that both programs keep one.
+- The order in which files gone since the last map are taken is the order
+  of a Goose dictionary. One case shows it, with a last map's rows altered
+  by hand; no change to a repo that the judge makes reaches it.
+- The machine's limits are as before (no clang++ on the plain PATH, Swan's
+  JDK, 6 GB free for the cases that leave the number of jobs to it).
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-22T18:10Z: stage 4: the map's prover run on TypeScript's chunks and layers
+
+The entry before this one said the map's prover had not run. It has now, on
+the tree of `7fc1276`: `scripts/port-prove-map.py`, all 371 breaks, six
+parts side by side.
+
+| | |
+|---|---|
+| The unbroken program, in each of the six parts | the same: 317 of 317 |
+| Breaks caught on the first run | 370 of 371 |
+| The one let through | break 306, "an empty name in an earlier layer counts as a file" |
+| Time | 66 minutes on 32 cores (3 to build the copies, 63 to judge them) |
+
+The one let through is no break. Where the files of earlier layers are
+counted, two checks stand side by side: the name is not empty, and the name
+is not counted already. The second passes over an empty name by itself,
+because every list of names ends in a line end and what follows the last
+line end is an empty line. So the program without the first check does the
+same in every case there can be. The break is taken out and named in the
+prover's docstring under "Not among the breaks": 370 of 370.
+
+So the 88 cases added for the chunks and layers are shown to catch what
+they were made for. Nothing of the Rust program changed, and nothing of the
+judge.
+
+Limits:
+- A map is still not made by the Rust program.
+- A full run of the prover is an hour now, not the 40 minutes the handoff
+  said: a judge is 317 cases, and twelve judges at once hold the load at
+  twice the cores. No step ran past its deadline: the unbroken program
+  passed in all six parts under that load.
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-22T18:18Z: stage 4: Python's pieces in the Rust map (no breaks written for them yet)
+
+The Rust map is carried to the end of Python (src/pipeline.goose line
+1920), planned and not run. It then stops with exit 70 as before.
+
+What the part does, now the same in both programs: scip-python's two fixes
+are made sure of in Swan's own copy, each with its mark and its line in the
+report; a virtualenv of a repo that is not trusted is read and not run (the
+one at the top, then the ones the survey names), its packages listed from
+its site-packages folders through a stand-in interpreter written into the
+map folder; a trusted repo's virtualenv is run as before, pip asked for, and
+Python's own list taken when there is no pip; a src layout goes on the
+search path; the pieces are planned, and each keeps its index while its
+files, the search path, the packages and the Python are what they were and
+no file in it uses what a changed file defines; indexes of pieces no longer
+planned are removed.
+
+| Judge | Result |
+|---|---|
+| `port-map.sh` | 395 of 395 the same in the carried part: the 317 of before, and 78 new |
+| The new cases, first run | 59 of 78 the same. The 19 that differed were three faults of the judge (below), none of the Rust program |
+| `port-prove-map.py` | No breaks for this part yet. 370 of 370 of the earlier ones fit the source (`--fit`), two of them anchored again because their text is now in two places or changed |
+| Others | `cargo test` 9 and 2 passed, `port-patch.sh` 105 of 105, `port-plan.sh` 443 of 443 |
+
+The 78 new cases: scip-python's files in the home plain, patched, marked
+with another size, marked with line ends around the size, gone, empty and
+holding something else, with the switch off, on and set to other words (17);
+a virtualenv read, under each name, with two Pythons under lib, with no
+Python named, run once trusted with a made-up python that has pip, has none
+or answers nothing (14); the survey's virtualenvs from a made-up
+spread-wings, one named twice, one in a folder git ignores, one whose name
+ends another's, one that is not there (9); a src layout four ways (4); and
+the pieces (34): a repo of five folder pieces and two file pieces mapped
+again unchanged, clean, with one job, with an index gone, a record altered
+seven ways, a stamp altered for a file nobody uses, for one another piece
+uses and for a file that is a piece itself, a file whose indexed text is
+unknown, stale index files, a file changed that another piece uses (5 of 7
+kept: its piece and its user's), a file gone, a folder more, a package more
+in the virtualenv, another Python named there.
+
+What the judge learned:
+- A copy of a map now moves its record of Python's pieces with it
+  (`python-pieces.tsv` holds whole paths, as `index-manifest.tsv` does).
+  Before, a second map kept pieces by finding the first map's files where
+  they were made.
+- A made-up home now has scip-python's two patched files and their marks as
+  its own, and how they are left is compared after every case.
+- Two things a later part of the Goose program does to what this part
+  writes: where the indexers' runs are read, a piece whose run failed is
+  taken out of the record (three cases name the record as a later part's,
+  `LATER`); and at the end every `index-*.scip` no job names is removed (so
+  the file watched to show that only `index-python-` names go is not a
+  `.scip`).
+- The three faults: a pattern for the report's line that took "projects'"
+  and not "project's" (14 cases), and the two above (5 cases).
+
+Limits:
+- A map is still not made by the Rust program.
+- The prover has no breaks for this part, so its 78 cases are not yet shown
+  to catch what they were made for (AGENTS.md rule 4). The owner asked on
+  2026-11-22 why the prover is used at all; he was told what it is for and
+  what it costs (an hour a run now), and asked whether it should run after
+  every part or once at the end of the stage. No answer yet.
+- What each Python job is to run and with what is worked out and not
+  judged: the jobs are first run in a part still to be carried.
+- This machine's python3 has no pip, so the branch where pip answers is
+  shown only by a made-up python in a trusted made-up repo.
+- `python-env.json` from Python's own list holds the machine's packages.
+  The Goose program's kept answers go stale when those change: remove
+  `build/port-map/` then.
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-22T18:45Z: stage 4: every job of a map planned in Rust, and a repo with nothing to run mapped to its end
+
+The Rust map is carried to where its jobs are run (src/pipeline.goose line
+2187). After Python's pieces: the cargo projects (one rust-analyzer run
+each, twelve at most, with the toolchain a folder pins), Java (scip-java,
+with its own config when there is no build tool), C# (scip-dotnet), C and
+CUDA (scip-clang, with a list of compile commands written when the repo has
+none), what waits for `swan trust` and its line in the report, the
+languages a server maps (`lsp-index`, a run for each Go module below the
+top), and the syntax index. A repo with nothing to run is now mapped to its
+end by the Rust program: an empty map, or "no language found to index".
+
+| Judge | Result |
+|---|---|
+| `port-map.sh` | 440 of 440 the same: the 395 of before, and 45 new |
+| Of the 440 | 32 end as the Goose program ends (a map made, or a map refused) and are compared whole; 408 stop with exit 70 where the jobs would run |
+| The new cases, first runs | Rust's 10: 9 the same, the tenth a fault of the made-up repo (below). Java, C#, C and CUDA's 26: all the same. The servers' languages and the endings' 9: all the same |
+| `port-prove-map.py` | No breaks for these parts. 370 of 370 of the earlier ones fit the source (`--fit`) |
+| Others | `cargo test` 9 and 2 passed, `port-plan.sh` 443 of 443 |
+
+The 45 new cases: a cargo project at the top, trusted, not sealed, both;
+one with a second project inside it, mapped again and with a source
+changed; fourteen projects side by side; a pinned toolchain that is not
+installed and one that is, older than the default (10). Java alone, mapped
+again, and with each file that names a build tool; Kotlin with Gradle and
+with Maven; C# with each kind of project file and with none at the top; C,
+C++ and CUDA, mapped again, with `$CUDA_PATH` set, and with the repo's own
+compile commands in each place; everything that waits for trust in one
+repo, sealed and not (26). Go modules below the top with a file outside
+them, with a go.work, with the top among the modules, with one module, with
+no survey; a repo of Kotlin alone mapped clean, again, and again clean; a
+repo of nothing mapped clean (9).
+
+What the judge learned:
+- Where both programs end the same way, the map itself is compared by its
+  rows: every table as text, each program's own folder and the two times a
+  map notes of itself apart. (Before, such an ending never left a map.)
+- rust-analyzer's settings file is compared wherever either program writes
+  one, and scip-java's config and the list of compile commands always.
+- A trusted map may write in the repo: cargo wrote a `Cargo.lock` into a
+  made-up repo during the Goose program's run, and the Rust program then
+  surveyed a repo that had changed. The made-up cargo projects now carry
+  the lock file cargo would write.
+- A made-up Cargo.toml held a line end as two characters, so the project
+  inside another never loaded and "rust project fuzz: reused" was never
+  said. Found by reading what the Goose program had said of the case.
+
+What differs, and is meant to: the index `lsp-index` writes and the syntax
+index are kept while a fingerprint holds that takes in the program that
+made them (its path and size). The Rust program therefore never keeps one
+the Goose program made, and the two lines that say such an index is kept
+are left out of what the judge compares.
+
+Limits:
+- A map with anything to run is still not made by the Rust program.
+- The prover has no breaks for Python's pieces or for these parts: 123
+  cases are not yet shown to catch what they were made for (AGENTS.md rule
+  4). The owner has been asked how the prover should be used from here.
+- Trusted Java and C# are not judged: the Goose program would run Maven,
+  Gradle or `dotnet restore` from the network on the made-up repos. So the
+  Gradle tasks and what a Gradle run is given to run with are carried and
+  not compared.
+- scip-java's index is never shown kept: its fingerprint takes in the map
+  folder's path, and the judge's second maps start from a copy made
+  elsewhere. That it is *not* kept there is compared.
+- What each job is to run is worked out and not judged until the jobs run.
+- The Goose program keeps what waits for trust for `swan serve` to say
+  (`map_held`); that comes with the server.
+- The suite was not run for this piece: no Goose source changed.
+
+## 2026-11-23T14:15Z: stage 4: `swan map` whole in Rust; a new map the Rust index left locked, mended; the Goose program is no longer matched
+
+On the owner's word the port changed its method twice today (DECISIONS.md,
+13:36Z and 14:15Z): what is left is not copied line by line, the provers
+are not run, and the Goose program is no longer the thing to match. What
+follows was done between the two.
+
+What is now true: the Rust program makes a whole map. It starts the
+indexers a map needs (as many at once as the Goose program, each sealed),
+waits for them, says what each took or how it failed, flattens, stores,
+moves the rows of files edited only in comments or layout, and ends its
+report (src/pipeline.goose to its end).
+
+| | before | now |
+|---|---|---|
+| Of the 440 made-up cases, maps the Rust program takes to their end | 32 | 440 |
+| Of those, the same as the Goose program's (report, files, rows) | 32 | 440 |
+| Agent-Reach (Python, 89 files), mapped sealed by both | not made by Rust | 3,768 symbols, 19,593 uses, 67 relationships in both; every table's hash the same but `meta` (its folder and times); 8 s each |
+| relate (Rust, 2,211 files), mapped sealed by the Rust program | not made by Rust | 58,564 symbols, 737,824 uses, 38 s; its one Go folder not mapped (Limits) |
+
+Found by running a map to its end, and mended: after writing a *new* map
+the Rust `index` left its connection open, and a new map is written under
+an exclusive lock, so nothing later in the same run could read it
+("database is locked"). The Rust took `syms` out of a struct and left the
+struct's two statements alive to the end of the function; a connection
+closed with a statement still open stays open. No comparison of stages 1
+to 4 saw it, since `swan index` ends right after. It showed as a line the
+Goose program does not say ("rust: no rows for these crates: ."), 12 cases
+of 440. `rust/src/index.rs` lets the two statements go, and
+`rust/src/db.rs` now stops the run when a close does not close. The fault
+is in the Rust on main since stage 1; that Rust is not built or shipped.
+
+In Rust for the map's end: `spawn_job` and `wait_any` in `sys.rs`; the
+rest of `change.rs` (`shift_cosmetic`); `edit.rs`, begun (`offset_of`,
+`col_of`, `mark_edited`); `rust_unmapped` in `rustproj.rs`; the end of
+`pipeline.rs`. Until the language-server client is in Rust,
+`SWAN_PORT_GOOSE=<a Goose build of swan>` makes the Rust map start that
+program for its `lsp-index` child.
+
+`scripts/port-map.sh` compares whole maps now: the report, the files of
+the map folder and every row of the map, each program's own folder taken
+out. What it takes out besides, each seen and explained
+(docs/rust-port.md, "Found while porting"): the time a map was refreshed;
+"up to N indexers at once", which follows the free memory; what a failed
+job said; three fingerprints that take in a path of each program's own and
+one that takes in the time; Go's build folder and the servers' logs; the
+rows scip-clang gives, which differ between two runs of the Goose program
+itself; and the order scip-java gives its files back in, for one fixture.
+
+Checked on this tree: `port-map.sh` 440 of 440; `cargo test` 9 and 2;
+`port-store.sh` on Agent-Reach, 1,806 questions answered the same;
+`port-compare.sh --wrong-calls` 47 of 47; `port-patch.sh` 105 of 105;
+`port-run.sh` (quick) 50 of 50.
+
+Limits:
+- A repo with Go or Goose files: the Rust program has no `lsp-index` yet,
+  so that job fails, is said, and the rest of the map is made (relate: 38
+  files fewer than the 2,249 of the Goose program's stored map).
+- C and CUDA rows are not compared, and one Java fixture is compared in
+  any order (above).
+- No prover was run and none will be, on the owner's word. The cases added
+  since 2026-11-22T18:10Z have never been seen to fail.
+- Trusted Java and C# are still run by neither program in the judge.
+- `map_held` (what waits for trust, kept for `swan serve`) is not in Rust.
+- The suite in the microVM was not run: no Goose source changed, and the
+  Rust program cannot stand in `bin/` before its server is built.
+- No pull request, nothing merged, nothing installed.
+
+## 2026-11-23T15:00Z: `swan lsp-index` in Rust, on a language-server client built on Rust libraries; the Rust program maps Go and Goose files itself
+
+Asked by the owner the same morning: open RustRover and use its MCP to help
+build the Rust; look at serena-rs and at what exists on the net; SolidLSP as
+the stable way to run a language server.
+
+What is now true: the Rust program maps a repo's Go files (through SolidLSP
+behind `tools/solidlsp/bridge.py`) and Goose files (through `goose lsp`)
+with no help from the Goose program. `SWAN_PORT_GOOSE`, added three hours
+earlier, is gone.
+
+| | Goose program | Rust program |
+|---|---|---|
+| cobra (Go, 37 files), sealed, not trusted | 798 symbols, 6,732 uses, 3 relationships; 7.1 s | the same rows (every table's hash but `meta`); 4.7 s |
+| relate (Rust with three Go folders, 2,249 files) | 59,489 symbols, 741,781 uses, 33.6 s; a second run 59,488 and 741,775 | 59,488 symbols, 741,782 uses, 33 s; before today its Go folders were not mapped by it |
+| The 440 made-up cases of `scripts/port-map.sh` | | 440 of 440 the same, the Go and Goose ones now through the Rust `lsp-index` |
+
+relate's one-symbol gap is scip-clang's: two runs of the Goose program
+differ from each other by the same kind of row (`cxx . . $ size_t#`), as
+seen on the C fixtures earlier today.
+
+What was built:
+- `rust/src/lsp.rs` (new): a synchronous client. A server is started in a
+  process group of its own, sealed when its entry says so and this process
+  is not inside the seal already (the condition and the call are those of
+  `src/live.goose`); every question has a time limit; the server's own
+  requests are answered while waiting; the whole group is killed when the
+  client goes. Failures are one of four kinds: could not start, timed out,
+  the server said no, the server went away.
+- `rust/src/lspindex.rs` (new): the files of the language, each one's
+  symbols, each definition's references, what implements each interface;
+  written as SCIP with the `scip` crate, named as before so maps made
+  earlier still line up.
+- `rust/src/modules.rs`: a language's server read from
+  `tools/modules.json`: which entry applies, its placeholders, and that an
+  entry which runs the repo's code is used for a trusted repo only.
+- New libraries, all permissive: `lsp-server` 0.10 and `lsp-types` 0.97
+  (the messages), `serde` and `serde_json`, `scip` 0.10.
+- Why it is faster: the old client waits 2 s after its first question for
+  news of indexing that neither server sends (the worker's reading of
+  `lsp/golsp.goose`; the other 0.4 s on cobra is not accounted for).
+
+How it was built: a research agent surveyed the crates and serena-rs
+(docs/rust-port.md, "What exists in Rust to build on"); a worker agent wrote
+the client with RustRover open on `rust/` and asked through its MCP server
+(`get_file_problems`, `lint_files`, `get_symbol_info`); the sealing was
+then read against the Goose source and every number here rerun by the lead.
+RustRover's inspections also found code written twice in `sys.rs` and two
+needless casts from earlier in the day; both mended.
+
+Checked on this tree: build with no warnings; `cargo test` 16 and 2 (7
+new: a server that never answers, one that answers once and stops, one
+that exits, each ending inside its limit with no process left; three were
+broken on purpose and seen to fail); RustRover finds no errors in the
+seven changed files; `port-map.sh` 440 of 440; cobra and relate above; no
+gopls or bridge process left after any run.
+
+Limits:
+- A silent server is given 120 s before the job fails. That is the old
+  client's limit, kept; a map with such a server waits that long once.
+- Not judged against GoLand yet: GoLand has no trusted folder for the
+  trial repos, and adding one is the owner's to do.
+- `swan lsp-ask` and the live answers are not in Rust. `{java_source_paths}`
+  is not filled in for a server's settings (no language mapped this way
+  needs it).
+- The index file `lsp-index` writes has other bytes than the Goose
+  program's (another writer); its rows once flattened are the same.
+- The Rust program now carries Apache-2.0 libraries; what a shipped binary
+  must say of them (NOTICE) is for when it ships.
+- The suite in the microVM was not run: no Goose source changed.
+
+## 2026-11-25T09:04Z: Lua and PHP mapped through their language servers by the Rust program; shell and Ruby measured and left by name
+
+What was wrong: four languages had no compiler-grade map. Lua, shell and
+Ruby were matched by name (the syntax index) and PHP was only searched. On
+Penlight (117 Lua files) every one of 11,895 references was a name match;
+on Slim (125 PHP files) the map held no row at all.
+
+The owner, 2026-11-25: "ok keep going with the next languages".
+
+What changed (branch `rust-lsp-languages`, from `rust-stage-4`; the Rust
+program only, nothing that ships behaves differently):
+- `tools/modules.json`: a language entry may hold `"map_lsp"`, the servers
+  `swan lsp-index` starts for the map. Only the Rust program reads it; the
+  Goose program knows `"map"` and `"lsp"` and is unchanged (below). A
+  candidate's `"needs"` names the real server behind the bridge, so a
+  server not fetched is seen before a job is planned. Lua has one
+  (lua-language-server 3.19.2, already fetched) and PHP is a new entry
+  (PHPantom 1.1.0, MIT, a pinned fetch in `scripts/fetch-tools.sh`, group
+  `php`).
+- `rust/src/modules.rs`, `pipeline.rs`, `lspindex.rs`: which languages are
+  mapped this way and which files are theirs come from the entries (the
+  hard-coded list is gone). What a function declares inside it is not
+  mapped. When a language's server fails, or is not fetched, its files are
+  mapped by name in the same map and the report says so. A job's
+  fingerprint takes in its servers as written and the size of each file
+  they need. An implementation answer may name where a symbol starts
+  (PHPantom gives a class from its `class` keyword).
+- `tools/solidlsp/bridge.py`: SolidLSP's per-language settings from
+  `SWAN_SOLIDLSP_SETTINGS` (a server fetched ahead is named, nothing is
+  downloaded at map time); `SWAN_SOLIDLSP_HOLD_OPEN=1` keeps a file open
+  across questions (a map only); `SWAN_SOLIDLSP_UNOPENED=1` sends each
+  question as asked and opens no file. Without either it does what it did.
+- `rust/tests/lsp_languages.rs`, `fixtures/lsp-lua`, `fixtures/lsp-php`.
+- docs/languages-through-servers.md: each language's verdict, numbers,
+  traps, and the recipes that were not kept.
+
+| | Before | After |
+|---|---|---|
+| Penlight, Lua, 117 files | 0.2 s; 941 definitions, 11,895 references, all by name | 18.7 s; 6,026 definitions, 17,796 references, all from the server |
+| Slim, PHP, 125 files | 0.1 s; no rows | 1.2 s; 1,119 definitions, 4,387 references, 194 implements |
+| cobra, Go, 36 files | 4.8 s; 789 definitions, 5,920 references | the same, every table's hash but meta equal |
+
+- Lua, 20 sites read where the two maps disagree: the server right at 17,
+  the match by name at 3 (calls through a file-level alias, which the
+  server links to the alias). Mapping every symbol the server lists took
+  224 s; leaving out what functions declare inside them 84 s; holding files
+  open 18.7 s.
+- PHP, 28 references read in the source: 28 right. SolidLSP's launcher
+  sleeps 1 s before each references question (1,123 s on Slim); going
+  around it loses nothing: 1,116 of 1,119 definitions answer as in the slept
+  run, and the difference is five more references, each right.
+- Shell (bash-language-server, bats-core, 54 files): 8.2 s against 0.78 s,
+  and of 10 disagreements read the server was right at 5; every reference
+  only it had sat on another definition of the same name. Not kept: its
+  answers are name matches that would be stored as resolved.
+- Ruby (ruby-lsp, rack, 104 files): methods matched by name (of 81 method
+  names defined more than once, 74 got the same references for every
+  definition), 70 ms a question, no implementations. Not kept. Getting it
+  to run without the repo's code took four stops (the repo's Gemfile, the
+  repo's `ruby_lsp` add-ons, SolidLSP choosing `mise exec` or `bundle exec`
+  from the repo's files, RuboCop's `require`); each is in the doc with the
+  launcher that was measured. Solargraph answers by type and evaluates the
+  repo's gemspecs and Gemfile: not for a repo that is not trusted.
+
+How it was built: two worker agents at once, one building Lua and shell in
+the Rust program and one finding the PHP and Ruby recipes in a scratch
+folder; a third took shell back out, cut Lua's time and added PHP. The lead
+read every change, reran the numbers above, and changed one thing: the
+worker's bridge held files open for every caller, which would have had the
+Goose program's live Go answers come from a copy opened before an edit; it
+is now a setting only Lua's map entry gives. A second opinion on the
+`"map_lsp"` key came from the architect profile (it agreed, and named the
+test below).
+
+Checked on this tree: build with no warnings; `cargo test` 24 (2, 17 and
+5; 6 new; each new behaviour broken on purpose and seen to fail: `map_lsp`
+ignored, locals mapped, no fallback, the class-start match, the PHP sleep
+back, the fingerprint, a server not here); RustRover finds no errors in the
+changed Rust files. The Goose program with the old and the new
+`tools/modules.json` and bridge gives the same rows, by the hash of every
+table but meta, on fixtures tiny-lua, tiny-game, tiny-syntax, tiny-go and
+go-modules. Go and Goose rows from the Rust program are as before on
+tiny-go, tiny-goose and cobra. No server process is left after a map, on
+success or on failure, and a map writes nothing into the repo it maps.
+`scripts/port-map.sh`: 14 of 440 now differ, each in the report's text (an
+lsp-index line carries its counts; Lua and PHP are mapped), as meant.
+
+Limits:
+- Not judged against an IDE: PhpStorm (PHP) and GoLand (Go) each need the
+  trial repos' folder among their trusted locations, the owner's to add.
+  There is no JetBrains IDE for Lua here.
+- A Lua map costs about 2 ms a definition; one changed Lua file redoes the
+  language's whole job.
+- PHP calls through a type from a package resolve to nothing in a repo as
+  cloned (`vendor/` is filled by composer, the repo's package manager).
+  PHPantom answered one call on Slim differently from run to run.
+- Two things the Rust program now does differently from before for Go: a
+  Go file outside every module is mapped by name (it was not mapped), and a
+  Go server that fails leaves by-name rows and a line in the report, not a
+  failed map.
+- Found on the way, not mended here: `swan map` gives its sealed children
+  its whole environment. Inside the seal there is no network, but a child
+  can write what it reads into the map folder. HANDOFF.md has it.
+- The report's first line still says "(syntax only)" of Go and Lua.
+- The suite in the microVM: on this tree as it was before these records
+  and one later change to `scripts/fetch-tools.sh` that no check runs
+  (PHPantom is fetched in a dev checkout only): 58 + 322 checks, 0 failed,
+  56 Python tests OK. None is new; the new checks are the Rust tests above.
+
+## 2026-11-25T12:15Z: `swan lsp-ask` and `swan broke` in the Rust program; a Rust check that did not run is no longer a clean answer
+
+What was wrong: the Rust program had no live answers. `swan lsp-ask` (one
+question to a file's language server) and `swan broke` (the errors new in
+a file since last asked, which the post-edit hook runs) each ended with
+exit 70. And, found on the way, in the program that ships: when the Rust
+compiler check cannot run, `swan broke` says "nothing new". On a copy of
+this repo's `rust/` folder whose build script fails, a planted type error
+was answered asked, nothing new, exit 0.
+
+The owner, 2026-11-25: "continue" (after "ok keep going with the next
+languages"). The two IDE judges still wait on him, so this is the next
+piece in the handoff's order.
+
+What changed (branch `rust-live-answers`, from `rust-lsp-languages`; the
+Rust program only: no file outside `rust/` and README.md, so nothing that
+ships behaves differently):
+- `rust/src/lsp.rs`: the client keeps what a server says unasked
+  (published diagnostics, work in progress, its status) in one state that
+  every wait feeds. A watcher in the server's process group kills the group
+  when swan itself is killed: the hook kills `swan broke` with SIGKILL at
+  its timeout, and no cleanup runs then.
+- `rust/src/modules.rs`: a server's `settle` as a type (publish, with or
+  without a quiet spell; pull; check), and the live server chosen from a
+  language's `"lsp"` entries by the same rule as the map's (trust, needs,
+  conditions). tools/modules.json is as it was.
+- `rust/src/live.rs` (new): one running server for one language of one
+  repo. The file on disk is the truth: read, sent once, asked. One time
+  budget per command (100 s, `SWAN_LIVE_BUDGET_MS`), under the hook's 120 s.
+  A path that leaves the repo, a missing file and a file that is not UTF-8
+  are refused before a server starts. A settle that does not happen is "not
+  settled", never an empty answer.
+- `rust/src/broke.rs` (new): the shipped command's JSON keys and its
+  `broke-seen.tsv`, so the hook and a map folder work with either program.
+  On purpose it differs in four things: one server per language in turn; a
+  file that could not be asked says why and keeps its remembered lines; the
+  seen file is written under a lock; exit 3 when nothing new was found but
+  a file could not be asked (the shipped program exits 0 there).
+- Rust files: with rust-analyzer saying its health is not ok, the errors it
+  reports are passed on and "no errors" is not given as an answer.
+- `rust/tests/live.rs` with a scripted server (`rust/tests/fake_lsp.py`),
+  and `rust/tests/live_servers.rs` with the real ones.
+
+Seconds for one ask through the real hook, on a scratch copy, each program
+with its own sealed map: the clean file first, then after one planted
+error. The hook's words were the same from both programs in all ten cases.
+
+| | The program that ships | The Rust program |
+|---|---|---|
+| cobra, Go (sealed, through SolidLSP) | 5.8, then 3.3 | 3.4, then 0.9 |
+| Penlight, Lua | 2.0, then 1.9 | 1.9, then 1.8 |
+| Agent-Reach, Python | 0.7, then 0.7 | 0.7, then 0.7 |
+| Understand-Anything, TypeScript | 0.8, then 0.8 | 0.8, then 0.8 |
+| rea, TypeScript, 154 MB | 6.0, then 6.0 | 6.1, then 6.0 |
+| this repo's Rust, trusted, building | 22.7 cold, then 2.5 | 22.7 cold, then 2.5 |
+| this repo's Rust, its build script failing | asked, nothing new, exit 0: wrong | not asked, exit 3, with rust-analyzer's own words |
+
+- Go is faster because the shipped client waits 3 s after start before it
+  asks any server that is pulled (a rule made for the Kotlin server).
+- relate (Rust, not trusted): both programs refuse with the same note and
+  start nothing.
+- swan killed with SIGKILL in the middle of a question: Go's six processes
+  (sealed), TypeScript's five, Lua's two and Python's two were gone a second
+  later. Before the watcher a cold Rust check left cargo and a build script
+  running, and Go's bridge left four processes.
+- The map is as it was: Penlight 17.6 s before and 17.5 s after with the
+  same counts, Slim 1.1 s with the same counts.
+- On fixture copies by hand, the same three checks (a clean file, a planted
+  error, a definition in another file): clangd 0.4 s, the three shader
+  languages 3.6 s each, Goose 0.6 s.
+
+What the real servers showed that the shipped client's rules did not
+expect: the TypeScript server starts loading its project 9 ms after a file
+is opened and answers a question asked before that from no project (the
+shipped program is right only because it waits 2 s anyway); rust-analyzer
+runs its check once its workspace is loaded, saved or not; gopls puts its
+children in a session of their own, which only the seal's own process
+namespace reaches.
+
+How it was built: one worker agent built it from a shape the lead named;
+the architect profile was asked first and cut three things (PHP's live
+entry, telling a server of a changed file, and waits that cannot be run
+here). The lead read every line, reran every number above with a probe of
+its own (`swan-broke-probe` in the owner's tools folder), and that probe is
+what found the false "nothing new" for Rust. The worker then found the
+cold case behind it.
+
+Checked on this tree: build with no warnings; `cargo test` 46 (2, 18, 15,
+6 and 5), 22 of them new, each new behaviour broken on purpose and seen to
+fail; RustRover reports no errors in the eight changed files and resolves a
+call from broke.rs into live.rs. The suite in the microVM was not run: it
+judges the Goose program, and this change touches nothing that program
+reads or runs.
+
+Limits:
+- The program that ships still gives the false "nothing new" for a Rust
+  check that did not run. It is not changed here.
+- The hook prints only new errors, so "could not ask" reaches an agent as
+  silence, the same as "nothing new".
+- No server is kept running, and a server is never told that a file
+  changed: each command is one process. A second question about a file that
+  changed on disk is refused. This comes with the MCP server.
+- Java, Kotlin and C# were not run. Java's entry has a placeholder nobody
+  fills in, so its live server is refused; the Kotlin server's wait for its
+  import is not carried.
+- PHP has no live server: the bridge's diagnostics path opens the file,
+  which PHPantom's setting exists to avoid. Its own branch.
+- Line and column go to the server as given, in its own units (UTF-16).
+- One budget for a command: a silent server uses up the time of the
+  languages after it.
+- That a pulled server is asked only once it is ready was shown on the
+  scripted server alone: Go's bridge reports no progress.
+- With rust-analyzer not healthy for a reason that does no harm, a clean
+  Rust file is answered "not settled" every time.
+- A live server runs sealed only when its entry says so, as in the program
+  that ships: the Python, TypeScript, C, Lua and shader servers do not.
+
 ## 2026-11-26T07:04Z: a Rust check that did not run is no longer a clean answer
 
 What was wrong: live diagnostics for Rust settle on rust-analyzer's check.
@@ -2187,6 +3053,63 @@ Limits:
 - This entry is one commit after the tree that was tested; that commit
   changes STATUS.md and DECISIONS.md only.
 
+## 2026-11-26T07:08Z: the check rule corrected in the Rust program; three fixes to the program that ships are in pull requests
+
+What was wrong here: since 2026-11-25T12:15Z the Rust program refused a
+clean answer for a Rust file whenever rust-analyzer's health was not "ok".
+When the same rule went into the program that ships (#79), the microVM
+showed what it costs: rust-analyzer warns there that the standard
+library's sources are not installed ("has sysroot errors"), cargo check
+runs all the same, and every clean file was refused. Two live checks that
+expect a clean file failed (322 passed, 2 failed).
+
+What changed here (rust/src/live.rs): `check_not_run`. A set with no
+error is refused only when the status holds rust-analyzer's own sentence
+for a check that did not judge the code, "cargo check failed to start" or
+"Failed to run build scripts"; the reason given starts at that sentence.
+The scripted server has a mode with the sysroot warning, and there is one
+new test.
+
+Checked here: `cargo test`, 47 pass (46 before; 2, 18, 16, 6 and 5), no
+warnings. The new test fails on the rule from before (asked false where
+true is expected). The test with the real rust-analyzer, cold and warm,
+passes as it did.
+
+The program that ships, on the owner's word of this day ("i follow your
+recommendations, using antigravity swarm abilities to attack and fix
+places you need"). Each change was written by an Antigravity swarm
+(`agy-task --swarm`) from a brief, in a copy, then read, built and
+measured outside it, each on its own branch from main:
+
+| pull request | what it makes true | the suite in the microVM |
+|---|---|---|
+| #79, with goose-lsp#7 | a Rust check that did not run is "not settled", not "nothing new" | 58 + 324 checks, 0 failed; 56 Python tests (`fc7c210`) |
+| #80 | the post-edit hook says, once per file and reason, that a file could not be checked; `swan broke` gives the reason and exits 3 | 58 + 326 checks, 0 failed; 64 Python tests (`d605b01`) |
+| #81 | `get_callers` adds `possible_callers`: the call sites the compiler index could not resolve, from Spread-Wings, marked | 58 + 327 checks, 0 failed; 56 Python tests (`8ddfe79`) |
+
+Main at `245fb7e` gives 58 + 322 and 56. None is merged. Each pull
+request's own STATUS.md entry has its table and limits.
+
+What the swarm was like, for the next time: three runs at once, 15, 21 and
+26 minutes, 196, 215 and 143 thousand tokens by its own count. Each split
+its brief among named workers with one that only checked. The code of all
+three built and did what the brief said. The fault the microVM found was
+in the brief's rule, not in the swarm's code; and a "simpler" rewrite of
+four of its lines, by hand, did not compile (Goose will not clear a buffer
+while a slice of a parsed message is alive), where its own did. The copy
+it works in needs the Goose compiler and its package cache put inside it
+(a git archive holds neither, nor the submodules), every `.git` taken
+out, and the node tools linked in, or it can build nothing and map no
+Python or TypeScript.
+
+Limits:
+- The Rust `swan broke` does not give #80's `reason` and
+  `first_time`; the hook stays silent for it. HANDOFF.md has it.
+- The microVM suite was not run for this branch: it judges the Goose
+  program, and nothing it reads or runs changed here.
+- The swarm's runs are not kept in the repository; their briefs, reports
+  and patches are in the session's scratch folder and the tool's cache.
+
 ## 2026-11-26T07:15Z: three points of the automated review taken into the hook
 
 The Graphify review of this pull request listed nine possible faults it
@@ -2213,6 +3136,224 @@ failed. Exit 0.
 Limit: the four findings the review did not show in its comment were not
 read. This entry is one commit after the tree that was tested; that commit
 changes STATUS.md only.
+
+## 2026-11-26T07:35Z: the three fixes merged into main and installed
+
+On the owner's word ("merge install"), in the order given to him:
+goose-lsp#7 with a merge commit (`af6b63d`; the pinned `2daeb2c` is on
+that repo's main), then #79 (`833ae3a`), #80 (`0c382a1`) and #81
+(`419b3be`), each squashed as main's others are.
+
+Before #80 and before #81 went in, main was merged into the branch
+(STATUS.md and DECISIONS.md keep every entry, in time order; nothing else
+conflicted) and the whole suite ran in the microVM on that merge:
+- #80 with #79 in it, `d6c3057`: 58 checks passed, 0 failed; cosmetic,
+  layer and piece checks passed; 66 Python tests OK; 328 checks passed, 0
+  failed.
+- #81 with both in it, `6e7cc5c`: 58 + 333 checks, 0 failed; 66 Python
+  tests OK. Main's tree at `419b3be` is that commit's tree
+  (`2a11178ca1e3`), so this run is of main's own files.
+Main before the three: 58 + 322 checks, 56 Python tests.
+
+Installed: `scripts/swan-up update --keep 99` built `419b3bed04af`
+from origin/main and switched to it; the five versions from before were
+kept. With the installed program, on fresh copies of fixtures:
+- a Python method called on an untyped parameter: `callers` holds the
+  typed caller, `possible_callers` the untyped one;
+- an untrusted Rust crate through the installed hook: the note the first
+  time, nothing the second, nothing for a Markdown file;
+- a crate whose build.rs fails, a type error added: not asked, reason
+  `unsettled`, "not settled: Failed to run build scripts of some
+  packages. …", exit 3; the healthy crate with the same error: the error,
+  new.
+And through an agent's own connection to Swan, on a private repo: the
+first answer came from the server of before, which then moved itself to
+the new version; the second named the caller that started all this.
+
+Limits:
+- #80 and #81 were merged while GitHub's own checks on their last commit
+  (the merge of main) were still running; they had passed on the commit
+  before, and the microVM run above is of the merged files.
+- Other agents' Swan servers move to the new version after their next
+  answer. One Hermes profile starts an older copy of Swan from another
+  folder, which this does not reach.
+- The remote and local branches of the three pull requests were left.
+
+## 2026-11-26T08:40Z: the Rust `swan broke` says why a file was not checked, once
+
+What was wrong: since #80 the program that ships gives a file it could not
+ask a `reason` and a `first_time`, and the post-edit hook says so once.
+The Rust `swan broke` gave only `why`, so with it the hook said nothing:
+on the trial clone of relate (Rust, sealed, not trusted) main's hook was
+silent on both of its runs.
+
+What changed (rust/src/modules.rs, live.rs, broke.rs): a refusal is typed
+where it is made. `modules.rs` says which kind of "no server" it is
+(`Refused`), `live.rs` gives a `Refusal` with one of four reasons
+(`no_server`, `untrusted`, `unsettled`, `failed`), and `broke.rs`
+reports the reason, `first_time`, and keeps one
+`file<TAB>not-asked|reason|` line in broke-seen.tsv under its lock, by
+the rules of `src/broke.goose`. `swan lsp-ask` answers word for word as
+before. Nothing outside `rust/` changed.
+
+| main's hook on relate, one .rs file | the build before | this build |
+|---|---|---|
+| first run | nothing | "Swan did not check extensions/relate-dungeon/src/lib.rs: checks that run this repo's build are off for it by its owner's choice. …" |
+| second run, an error added | nothing | nothing |
+| `swan broke` | not asked, exit 3 | not asked, exit 3 |
+| left running; the clone | nothing; unchanged | nothing; unchanged |
+
+Checked:
+- `cargo test`: 55 pass (47 before: 2, 18, 23, 7 and 5), no warnings,
+  with the real language servers (none skipped).
+- New, against the scripted server: 7 tests, and 4 changed. On the code
+  from before, 10 of those 23 fail. The two that pin what must not be
+  remembered were seen to fail by the swarm with that rule broken.
+- New, with the real rust-analyzer: a crate that is not trusted is
+  `untrusted`, said once; a check that did not run is `unsettled`, said
+  on the cold ask and not on the warm one. Both fail on the code from
+  before.
+- The microVM suite was not run: it judges the Goose program, and nothing
+  it reads or runs changed.
+
+How it was made: from a written plan
+(docs/superpowers/plans/2026-11-26-rust-broke-reasons.md), by one
+Antigravity swarm (`agy-task --swarm`, 21 minutes, 171 thousand tokens by
+its count) in a copy holding the plan, the spec's files of main and the
+tree-sitter sources the build needs. Its code went in as it wrote it. The
+last test of the plan was rewritten by hand after the swarm named three
+faults in it (it left its folder behind, looked for leftovers in the wrong
+places, and did not check the seen file). The real-server tests and the
+measure were run outside the swarm, whose copy has no servers.
+
+Limits:
+- Not remembered, so not said by the hook: a file outside the repo, a file
+  that is not UTF-8 text, a name holding a tab. The Goose program
+  remembers any name given from the repo's top.
+- A language whose candidates include one that runs the repo's code reads
+  `untrusted` in a repo that is not trusted, also when that candidate
+  would not have applied for another reason. The words were already so.
+- No test runs the hook with the Rust program; HANDOFF.md says why.
+- `lsp::tests::a_silent_server_times_out_and_is_killed` did not pass in
+  the swarm's sandbox (a child not reaped there); it passes here.
+
+## 2026-11-26T10:55Z: the Rust stack brought up to main
+
+The four Rust branches were three commits behind main (#79, #80, #81).
+Main was merged into `rust-stage-4`, and each branch into the one above it,
+up to `rust-broke-reasons`. Merges, not rebases: nothing was force-pushed.
+
+- Only STATUS.md and DECISIONS.md conflicted, as a dry run had shown. Both
+  sides had only added dated entries at the end; every entry was kept, in
+  the order of its heading's UTC stamp.
+- The `lsp` and `wings` pins are main's (`2daeb2c`, `049fe53`).
+
+| Branch | Merge |
+|---|---|
+| `rust-stage-4` | `5f7ae14` |
+| `rust-lsp-languages` | `8214cda` |
+| `rust-live-answers` | `eb66fac` |
+| `rust-broke-reasons` | `b0d9f47` (no conflict left) |
+
+Checked on `rust-broke-reasons` at `b0d9f47`:
+- `cargo test --release`: 55 passed, no warnings (as before the merge).
+- The whole suite in the microVM: 58 + 333 checks and 66 Python tests,
+  0 failed. Main's own counts.
+
+Not done: a test that runs main's hook against the Rust `swan broke`. The
+suite runs the Goose `bin/swan` in the microVM, so it waits for the Rust
+binary to be there (step 3's first task). The plan for step 3 is
+docs/superpowers/plans/2026-11-26-rust-serve-read-tools.md, for the owner
+to read before any swarm starts.
+
+## 2026-11-27T11:51Z: `swan serve` in Rust answers the 12 tools `swan query` already knew (step 3, first part)
+
+The Rust program now has `swan serve <map>`: an MCP server on stdin and stdout, on the `rmcp` crate, with
+find_symbol, find_referencing_symbols, get_symbol_at, get_symbols_overview, get_callers, get_callees,
+find_implementations, get_type_hierarchy, find_unused_symbols, get_diagnostics, search_pattern and
+index_info. Each tool reads its arguments as `call_tool` in src/serve.goose does and answers through the
+functions `swan query` uses. Any other tool answers "not yet in the Rust server: <name>". The checks' harness
+now starts the program named by `SWAN_SERVE_BIN` when it is set, so the same checks judge both servers.
+
+| Judge | Goose server | Rust server |
+|---|---|---|
+| `mcp` suite in the microVM (tiny-ts) | 31 of 31 | 31 of 31 |
+| the same with `SWAN_SERVE_BIN` naming a missing program | | 0 of 1 (so the switch is real) |
+| `cargo test --release` | | 78 passed, no warnings (55 before) |
+
+How it was made: written by one Antigravity swarm from the plan
+(docs/superpowers/plans/2026-11-26-rust-serve-read-tools.md, tasks 1 and 3) in 19 minutes, with a map of
+tiny-ts made by the Goose program to test against (now rust/tests/data/). Its tests were seen failing before
+its code. The lead moved the map into the tree, ran the tests again and ran the suite.
+
+Limits:
+- `get_callers` gives no `possible_callers`, though its description (copied from the Goose server) promises
+  them: that part runs Spread-Wings and comes with the Spread-Wings tools (plan task 4).
+- `live: true` on find_implementations and get_diagnostics answers "live mode is not yet in the Rust server".
+- A line that is not JSON is dropped by `rmcp`; the Goose server answers it with -32700.
+- `inputSchema` keys come out in sorted order (rmcp stores them in a sorted map): the same JSON, another order.
+- One map per server (`swan serve <map>`); `--maps`, `use_repo` and the `repo` argument are plan task 2. The
+  `maps` suite does not pass yet.
+- Each call reopens the map; how long that takes is measured in plan task 5.
+
+## 2026-11-27T12:17Z: the Rust `swan serve` chooses its repo (`--maps`, `use_repo`, `repo`) (step 3, task 2)
+
+`swan serve --maps <dir>` and bare `swan serve` now start with no repo selected; `use_repo` (listed first, as
+in `TOOLS`) and any read tool's `repo` argument select one, finding its map under the data root or building
+it with the Rust `swan map` (`pipeline::map_main`, its trust rules unchanged). What the map held back for
+`swan trust` is passed to use_repo's `skipped`, as the Goose `map_held` does. New: rust/src/serve_repo.rs.
+
+| Judge (microVM, real indexers) | Goose server | Rust server |
+|---|---|---|
+| `maps` suite | 27 of 27 | 26 of 27 |
+| `mcp` suite | 31 of 31 | 31 of 31 |
+| `cargo test` (the copy, no indexers there) | | 28 passed, 5 ignored |
+
+The one `maps` check that fails, "swan serve <db> still answers about its map", sends `tools/call` without
+`initialize` first. The Goose server answers; the Rust server (rmcp) answers with MCP's -32602 error, as the
+protocol requires a client to initialize. Every agent that starts Swan (Claude Code, omp, Hermes)
+initializes first. The check was left as it is; whether the Rust server should be as lenient is the owner's.
+
+How it was made: a second Antigravity swarm (20 minutes) from the plan's task 2. Its 5 ignored tests need
+scip-typescript and rust-analyzer, which its copy lacks; the microVM suite above runs them for real.
+
+Limits:
+- The Rust binary must sit beside Swan's tools (`bin/spread-wings`, `bin/swan-flatten`): in the microVM it was
+  copied to `bin/swan-rs`. Where it lives when installed is step 6.
+- Still not here: what_broke, the four Spread-Wings tools and `possible_callers`, and the forward of the edit
+  tools to the Goose server (plan task 4).
+
+## 2026-11-27T13:07Z: the Rust `swan serve` has every tool (step 3, plan task 4)
+
+A third Antigravity swarm added what_broke, the four Spread-Wings tools, `possible_callers` in get_callers, and the
+forward (rust/src/serve_forward.rs): the ten edit tools go unchanged to a Goose `swan serve` child named by
+`SWAN_GOOSE_SERVE`, started on first use with the same target and selected repo. The lead added: `live: true` on
+find_implementations and get_diagnostics is forwarded too until the Rust server keeps language servers (step 4).
+
+Judged in the microVM with every suite that starts a server, the Goose server against the Rust one (a copy of the
+Rust binary in `bin/`, beside Swan's tools; `SWAN_GOOSE_SERVE=bin/swan`):
+
+| Suite | Goose | Rust |
+|---|---|---|
+| mcp | 31 of 31 | 31 of 31 |
+| maps | 27 of 27 | 27 of 27 |
+| edit | 16 of 16 | 16 of 16 |
+| lang | 131 of 131 | 131 of 131 |
+| structural | 31 of 31 | 31 of 31 |
+| trust | 20 of 20 | 20 of 20 |
+| diag | 6 of 7 | 6 of 7 |
+| live | 22 of 28 | 22 of 28 |
+| game | 28 of 36 | 28 of 36 |
+| kotlin | 1 of 6 | 1 of 6 |
+
+The failures are the same checks on both: these suites ran outside `scripts/test.sh` (language servers and trust
+that the test run sets up). `cargo test`: all pass, 6 ignored (need indexers or spread-wings the copy lacks).
+
+Harness: under `SWAN_SERVE_BIN`, `mcp_open` now does MCP's opening handshake. All suites but mcp called tools
+without `initialize`; the Goose server answers anyway, the Rust server (rmcp) answers with -32602 as the protocol
+says. No check was changed. Whether the Rust server should accept calls before the handshake is the owner's.
+
+Limits: the Rust binary must sit beside Swan's tools; live mode is the Goose server's until step 4.
 
 ## 2026-11-27T12:06Z: a Rust symbol's signature is rust-analyzer's, not its doc comment's first line
 
@@ -2256,6 +3397,79 @@ The real update from a relative `--repo .` then installed 59755ce (`doctor: read
 Left: a version folder half removed by the old cleanup (be36a5fcfef7) is kept as "the version before", as the
 newest by time; the one to go back to is picked by modification time, which the failed removal had touched.
 
+## 2026-11-27T13:35Z: the Rust `swan serve` judged by an IDE and timed (step 3, plan task 5)
+
+The branch with main merged in (59755ce, the signature fix): the whole suite in the microVM, 58 + 334 checks and 66
+Python tests, 0 failed; every suite that starts a server gives the Goose server's result (the table at 13:07Z, run
+again on this tree, the same). `cargo test` in the microVM: all pass but one, `a_server_does_not_outlive_a_killed_swan`
+(tests/live.rs): it fails there 3 of 3 here and 2 of 2 on `rust-broke-reasons` (249f7cb) too, and passes on the host;
+it came with that branch and is not this one's.
+
+### RustRover against the Rust server, relate
+
+`scripts/ide-judge.py` (new): 20 functions and methods of relate's Rust, picked by a fixed order from the map, whose
+name appears as a word in at most 150 places. The IDE's answer to a question is every one of those places its
+`get_symbol_info` resolves to the same symbol as the definition. A fresh copy of the trial clone at 2e47f55, mapped
+by the Swan installed from main; RustRover read it, nothing was edited.
+
+| Tool | Agrees with the IDE |
+|---|---|
+| find_referencing_symbols, references in code (file and line) | 71 of 71; none the IDE does not have |
+| get_callers, call sites at distance 1 | 62 of 62 are places the IDE confirms |
+| get_symbol_at, at each place the IDE confirms | 71 of 71 |
+| references in doc comments (`[name]` links) | the IDE counts 3, the map none: rust-analyzer's index does not |
+
+RustRover's `analyze_calls` found no Rust function by any name form tried (`crate::module::f`, `module::f`, `f`,
+`Type::method`), so the call hierarchy was not used: get_callers is judged by its call sites.
+
+Not judged: cobra (Go). Mapped as an untrusted repo, gopls has no package metadata (its dependencies are fetched only
+into a trusted repo's module cache), so the map has 0 references and there is nothing to compare. Trusting a trial
+folder, or filling the module cache by hand, is the owner's call.
+
+### Time, the Goose server against the Rust one, relate
+
+The same 20 questions, each 5 times, one server per tool and run (ms per call, as the client sees it):
+
+| Tool | Goose median | Goose p90 | Rust median | Rust p90 |
+|---|---|---|---|---|
+| find_symbol | 0.2 | 8.6 | 0.2 | 8.8 |
+| find_referencing_symbols | 0.5 | 7.3 | 0.4 | 6.9 |
+| get_symbol_at | 0.1 | 0.1 | 0.1 | 0.1 |
+| get_callers (with `possible_callers`, Spread-Wings) | 107.1 | 113.7 | 108.0 | 113.5 |
+| start, initialize and the first find_symbol | 1 | | 1 | |
+| start, initialize and the first get_callers | 108 | | 108 | |
+
+The first get_callers on a map builds Spread-Wings' graph once (6.6 s on relate, cached after). The two are as fast
+as each other: the switch is not held up by speed.
+
+### What is not done
+
+- The 10 edit tools and `live: true` are the Goose server's (decision A), until steps 4 and 5.
+- The Rust binary must sit beside Swan's tools (bin/spread-wings, bin/swan-flatten); packaging is step 6.
+- No agent's `swan serve` entry points at the Rust binary yet: that waits for the owner's word.
+
+## 2026-11-27T13:48Z: GoLand against the Rust server, cobra (step 3, plan task 5, the Go half)
+
+On the owner's word the cobra copy was trusted (`swan trust`), so its Go dependencies were fetched and gopls loaded
+its packages: 5,934 references where the untrusted map had 0. The same judge, 20 functions and methods of cobra
+(adbc881):
+
+| Tool | Agrees with GoLand |
+|---|---|
+| find_referencing_symbols, references in code | 52 of 52; 31 more, all of one symbol (below) |
+| get_callers, call sites at distance 1 | 49 of 49 outside that symbol |
+| get_symbol_at, at each place the IDE confirms | 52 of 52 |
+| references in doc comments | the IDE counts 12, the map none |
+
+The one difference: `flagCompError/Error`. gopls counts the 31 calls of `err.Error()` on the `error` interface as
+references to every method that implements it; GoLand counts none. The answer is gopls's, through the map, and the
+Goose server gives the same; for an agent asking who calls this method it is 31 lines of calls through the interface.
+Telling those apart (a reference "through the interface") is a possible next change to the map, not to the server.
+
+The judge was fixed twice on the way, and its relate numbers do not change (RustRover's documentation has no table):
+GoLand's documentation opens with a table ("| Package: |"), so the symbol's key is now the first two lines that are
+not table markup; and a name path matches every symbol whose path ends with it, so only the symbol asked is scored.
+
 ## 2026-11-27T14:01Z: a change of trust makes the next map remake its indexes
 
 Found by Aya while judging the Rust server on cobra: the copy was mapped untrusted (gopls has no module metadata
@@ -2273,6 +3487,50 @@ copy: untrusted map, `swan trust`, map: "trust changed", lsp-index go ran again;
 Limit: Go's module cache is shared by every repo, so once a trusted repo has fetched a module an untrusted repo that
 needs it resolves it too (the second cobra copy had 5,934 references untrusted). Fetching runs none of the repo's code
 and go.sum pins each module.
+
+## 2026-11-27T15:07Z: the Rust `swan serve` keeps its language server and is told of edits (step 4)
+
+Plan: docs/superpowers/plans/2026-11-27-rust-serve-live.md, tasks 1 and 2 by an Antigravity swarm, task 3 and the
+fixes below by Aya.
+
+- `Live` (rust/src/live.rs) lives across questions: a deadline per question; a file whose text on disk changed since
+  it was sent goes again as `didChange` (the whole text, the next version) and `didSave`; a deleted one is closed;
+  diagnostics are taken for the version sent last. The refusal "not told of changes" is gone.
+- The server (rust/src/serve_live.rs) keeps one `Live` at a time, as the Goose server does: another language or repo
+  stops it first, a dead one is started again, the server's end stops it. `live: true` on get_diagnostics and
+  find_implementations is answered in Rust with the Goose server's JSON and refusals. `SWAN_WARM` as `live_warm`.
+- Live diagnostics for Java, Kotlin and C# stay the Goose server's (decision A): the Rust `Live` has never run their
+  servers (HANDOFF.md). Everything else live is Rust's.
+
+Judged in the microVM (Rust binary beside Swan's tools):
+
+| | Goose | Rust |
+|---|---|---|
+| live suite | 22 of 28 | 22 of 28 (the same checks) |
+| trust | 20 of 20 | 20 of 20 |
+| game | 28 of 36 | 28 of 36 |
+| kotlin | 1 of 6 | 1 of 6 |
+| diag | 6 of 7 | 6 of 7 |
+| mcp, maps, edit, lang, structural | 31, 27, 16, 131, 31 | the same |
+
+With the Goose server switched off (`SWAN_GOOSE_SERVE=/nonexistent`), the live, game and kotlin suites give the same
+result except the Java and C# checks, the ones forwarded: no other live answer comes from Goose.
+
+Real servers, through the MCP server, plant an error, ask, mend it on disk, ask again in the same server: Rust
+(rust-analyzer, tiny-rs, trusted), Lua and Go pass; the same in `Live` directly for Rust.
+
+Found and fixed on the way:
+- **A killed `swan` left its language server running wherever `/bin/sh` is dash** (Debian, Ubuntu, the microVM). The
+  watcher that kills the server's group when swan dies ran `kill -KILL -- "-<group>"`, which dash refuses ("Illegal
+  number"); `kill -s KILL -- "-<group>"` works in dash and bash. `a_server_does_not_outlive_a_killed_swan` (from
+  `rust-live-answers`) and the new `live_server_does_not_outlive_killed_swan_serve` failed every run in the microVM and
+  passed on this host (bash); with the fix both pass 3 of 3 there. The Goose library kills another way.
+- The server tests that build maps or run Spread-Wings started the binary from cargo's target folder, where swan finds
+  none of its tools (its home is two folders up from itself): rust/tests/common/mod.rs makes a Swan home with the
+  binary under test hard-linked as `bin/swan`, an empty `data/` of its own, and links to the rest. Five `use_repo` tests
+  and the Spread-Wings test, ignored in the swarms' copies, pass in the microVM. Two faults of the first version, both
+  seen: linking `data/` gave the tests the maps a suite run had left there (4 failed after `scripts/test.sh`), and a
+  copied binary was "Text file busy" while other test threads forked.
 
 ## 2026-11-27T15:50Z: the verify gate, first version (scripts/swan-verify)
 

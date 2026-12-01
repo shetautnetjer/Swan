@@ -766,6 +766,184 @@ names crates the port could use for the language-server client at stage 5
 and holds better designs for after the port; each is a change of its own,
 measured.
 
+## 2026-11-23T13:36Z — The port stops being line by line; the prover is retired; an IDE, the suite and the Goose program's rows judge it
+
+**Decision (the owner's):** "ok lets do that", to five points put to him
+the same hour:
+
+1. The Rust written so far is kept (12,635 lines in `rust/src`, about 60%
+   of Swan by lines, each part matching the Goose program).
+2. What is left is no longer copied from the Goose sources line by line.
+   The rest of `swan map` is finished the short way; the language-server
+   client and the MCP server are built on Rust libraries.
+3. The port is judged the way Swan was judged when it was made: against a
+   JetBrains IDE on the trial repos and by Swan's own suite, with "the same
+   rows as the Goose program" as the floor.
+4. The provers (`scripts/port-prove*.py`) are no longer run or extended.
+5. Sealing stays exact: what keeps a repo's build code from running unasked
+   is still carried to the letter and compared.
+
+**Why (his words, spelling corrected):** "we are writing python script
+instead of making the code turn to rust and getting rid of swan working as
+a goose program"; and "swan took me days to make in goose and we basically
+took serena and jetbrains and turned it into goose with sql to make better
+queries. i dont think it's that deep, and the holes were goose not having
+the libraries or compilers that work with the languages while rust already
+does".
+
+**What was checked before he was answered:**
+- Swan's first commit is 2026-10-25, and 62 of the 187 commits on main are
+  from its first four days. The port had taken four days to reach about
+  60%.
+- The port's checking scripts were 8,477 lines beside 12,635 lines of Rust,
+  3,657 of them the provers. One run of the map's prover took 66 minutes,
+  and nothing else could be judged meanwhile. The 20 differences the map's
+  judge showed on 2026-11-22 were all faults of the judge or of its made-up
+  repos, none of the Rust.
+- Matching the Goose program byte for byte shows the Rust program is no
+  worse, its faults included. It cannot show it better. What Swan was
+  measured against when it was built is an IDE.
+- What cuts the other way: the outside indexers (scip-python,
+  scip-typescript, rust-analyzer, scip-java) are run by a Rust Swan as the
+  Goose one runs them (80 to 98% of a map, the entry of 2026-11-15), and
+  what Swan learned about them is in the parts already carried. So nothing
+  is started again.
+
+**What this replaces:** for what is left to carry, "the code carried line
+by line and not redesigned, each stage held to the same output as the Goose
+build" (2026-11-19); and for the port, the proof by a prover that
+docs/rust-port.md asked of each judge ("a judge is trusted once it has been
+seen to fail"). AGENTS.md rule 4 stands as it is for every change to the
+program that ships.
+
+**What is given up, said plainly:** the wording of a report, the files a
+map keeps beside its rows and the order of its steps are no longer held to
+the Goose program's bytes where a judge does not hold them already. A
+difference there is looked at, and mended or written down. The 123 cases
+added to `scripts/port-map.sh` on 2026-11-22 stay without breaks.
+
+**Settled with it, a choice of the port and not the owner's:** until the
+language-server client is in Rust, the Rust `swan map` may be given the
+Goose program to start for the one child it cannot run itself
+(`swan lsp-index`). docs/rust-port.md says how.
+
+## 2026-11-23T14:15Z — Swan in Rust is built its own way; the Goose program is no longer matched; SolidLSP is the way to run a language server
+
+**Direction (the owner's, his words):** "i wouldn't try to match goose, i
+would try to create your own solutions using jetbrains and serena styles
+and what lsp scip exist this is why i also keep mentioning just having a
+stable way by using solidlsp just like serena".
+
+**What it changes in the entry of 13:36Z:** its third point kept "the same
+rows as the Goose program" as a floor. That floor is no longer a goal. No
+more work goes into matching the Goose program. The comparisons that exist
+stay as they are (`scripts/port-map.sh` takes a minute) and are not
+extended; a difference they show is a question to look at, not a fault to
+mend. The rest of that entry stands: the Rust written so far is kept, the
+provers are not run, sealing stays exact.
+
+**What was already true when he said it:** `swan map` had just been
+finished in Rust against the Goose program, 440 of 440 made-up maps the
+same (STATUS.md, the same hour). SolidLSP has been in Swan since
+2026-11-17, for Go alone, behind `tools/solidlsp/bridge.py`; he asked on
+2026-11-21 why it was not used "for everything else", and that question
+waited in HANDOFF.md for the language-server stage.
+
+**How it is read (the working agent's reading, to be corrected by him):**
+- JetBrains' style: a map built ahead by the indexers that exist (SCIP),
+  stored, and asked in milliseconds. That is the map Swan has, and it
+  stays.
+- Serena's style: symbol tools answered by live language servers, each
+  started, configured and waited for by SolidLSP.
+- So the language-server stage is not a copy of Swan's own client
+  (`lsp/golsp.goose`). The Rust program gets a small client that speaks to
+  the bridge, and languages move onto SolidLSP one at a time, each measured
+  against its JetBrains IDE before it is kept.
+- SolidLSP is Python: the Rust Swan keeps a Python helper and its
+  virtualenv, as Go has now. A language SolidLSP does not know (Goose, the
+  shader languages) is spoken to by the same Rust client directly.
+
+**Not decided:** which languages move first; whether a language with a SCIP
+indexer also gets SolidLSP for its live answers. Both are asked of him in
+HANDOFF.md.
+
+## 2026-11-25T09:04Z — Lua and PHP are mapped through their language servers; shell and Ruby stay matched by name; a key of the Rust program's own in tools/modules.json
+
+**The owner's words, 2026-11-25:** "ok keep going with the next languages".
+The order had been put to him on 2026-11-23 and answered "anyways sure":
+the languages with no indexer that were only searched or matched by name
+(Ruby, PHP, Lua, shell), then live answers for the rest.
+
+**What the working agent decided from the measure (his to overrule):**
+- Lua (lua-language-server) and PHP (PHPantom) are kept. STATUS.md of this
+  hour has the numbers; docs/languages-through-servers.md has each
+  language's recipe and traps.
+- Shell is not kept: bash-language-server gives every occurrence of a name,
+  so a map from it would hold the syntax index's guesses, slower, stored as
+  resolved.
+- Ruby is not kept: ruby-lsp matches methods by name and takes 70 ms a
+  question on a 104-file repo; Solargraph answers by type and runs the
+  repo's code. Two ways on are written down and not started (the server's
+  symbols with references still by name; Solargraph for a trusted repo).
+- A language is given to the Rust program's map by a new key, `"map_lsp"`,
+  not by `"map": "lsp"`: the Goose program reads that file too, would
+  double a language's rows (its syntax index leaves out only Go) and would
+  move its live answers onto the bridge untested. The architect profile was
+  asked and agreed; the test it named (the Goose program with the old and
+  the new file gives the same rows) was run on five fixtures and held.
+- For PHP the bridge goes around SolidLSP's own request path (its launcher
+  sleeps 1 s before each question). SolidLSP still starts, configures and
+  stops the server.
+
+**A departure from what was written, said plainly:** the handoff said each
+language is "measured against its JetBrains IDE before it is kept". PHP is
+kept on this branch on its fixture and 28 references read in the source;
+PhpStorm cannot open the trial repos until the owner adds their folder to
+its trusted locations. There is no JetBrains IDE for Lua here. The PhpStorm
+comparison is owed before this branch merges.
+
+## 2026-11-25T12:15Z — Live answers in the Rust program: the same server entries, one process per command, and "no errors" only from a server that could have seen the file
+
+**The owner's words, 2026-11-25:** "continue", after "ok keep going with
+the next languages". The first item of the handoff's order (PHP beside
+PhpStorm, Go beside GoLand) waits on him, so the second was taken: live
+answers.
+
+**What the working agent decided (his to overrule):**
+- The Rust program takes a language's live server from the `"lsp"` entries
+  of tools/modules.json as they are, the ones the program that ships uses.
+  Not every server goes behind SolidLSP: the bridge answers seven requests
+  and reads from disk, and last week each SolidLSP launcher cost a sleep or
+  a download that had to be gone around. Whether a server is direct or
+  behind the bridge stays the entry's own data. The architect profile was
+  asked and agreed.
+- Telling a server that a file changed (so one server can answer after
+  every edit) is not built yet. No command could reach it and a scripted
+  server would not prove it. A second question about a changed file is
+  refused instead. It is built with the server that stays running, with a
+  real server's test.
+- PHP gets no live entry on this branch. The architect read the bridge and
+  showed its diagnostics path opens the file. Its own branch, the bridge
+  first.
+- `swan broke` exits 3 when it found nothing new but could not ask about a
+  file. The shipped command exits 0 there. The hook reads the JSON, not the
+  exit code, so it is not affected.
+- The seen file keeps the shipped format. It does not record which server
+  entry answered, so trusting a repo between two asks can show errors as
+  new that only the other entry reports. Accepted.
+- One time budget for a command, 100 s, under the hook's 120 s.
+- For Rust: when rust-analyzer says its health is not ok, the errors it
+  reports are passed on and an answer with no error is "not settled". The
+  health field decides, not the words of its message. A first rule that
+  matched the words "cargo check failed to start" missed the cold case.
+- A wait made for one server that could not be run here (the Kotlin
+  server's import) was not written blind.
+
+**For the owner:** the program that ships has the fault this work found
+(a Rust check that does not run reads as "nothing new"), and its hook is
+silent when a file cannot be asked. Neither is changed. HANDOFF.md,
+"Decisions waiting", has both.
+
 ## 2026-11-26T07:04Z — When a Rust check counts as not run: the server's two sentences, not its health flag
 
 **The owner's word:** asked whether to mend the false "nothing new" for
@@ -837,6 +1015,108 @@ breaks.
 **Second opinion:** the Hermes `architect` profile said the same shape,
 and named what not to build: distance beyond 1, any ranking or score, a
 switch per language.
+
+## 2026-11-26T07:08Z — Correction to 2026-11-25T12:15Z: a Rust check is "not run" by the server's two sentences, not by its health flag
+
+**What that entry decided:** "no errors" only from a server that could
+have seen the file, and for Rust: once the check has ended, a health other
+than "ok" with no error in the file's set is not settled.
+
+**What was seen since:** in the microVM rust-analyzer's health is
+"warning" because the standard library's sources are not installed. Cargo
+check runs all the same. Under that rule every clean Rust file was
+refused, and two of the live suite's checks failed when the rule was put
+into the program that ships (#79).
+
+**Decided now (mine, the owner's to overrule):** in both programs a set
+with no error is refused only when the status holds rust-analyzer's own
+sentence for a check that did not judge the code: "cargo check failed to
+start", or "Failed to run build scripts". The second is needed because a
+first, cold check with a failing build script leaves only that one
+(measured 2026-11-25). Errors found are passed on either way. The
+principle of the entry stands; what told "could not have seen the file"
+was wrong.
+
+**What it costs:** the rule reads rust-analyzer's wording, which the first
+rule was chosen to avoid. The pinned version, a test with the real server
+here and a check with it in the live suite (#79) guard it.
+
+**The owner's word for the three fixes to the program that ships** (#79,
+#80, #81): "i follow your recommendations, using antigravity swarm
+abilities to attack and fix places you need", 2026-11-26. Each pull
+request's DECISIONS.md entry has what was decided in it.
+
+## 2026-11-26T08:40Z — The order to a Rust Swan that agents can use
+
+**The owner's words:** "we need to have stable working rust code that
+gives agents ide awareness", asking what stands in the way. Given six
+steps, he said "ok do this".
+
+**What stands in the way (as told to him):** the Rust program has no
+server for agents (all 28 tools are the Goose program's); 9,193 lines of
+its Rust are on three branches, not on main, not built or installed; two
+programs mean each fix twice; the early stages match the Goose program
+byte for byte and the later ones do not; it still runs helpers the Goose
+build makes; and nothing tests it the way an agent uses it.
+
+**The order:** 1. the hook's reasons in the Rust `swan broke`; 2. the
+Rust onto main, after a `/code-review ultra` he starts; 3. `swan serve`
+in Rust, the tools that read first; 4. the server that stays running; 5.
+the tools that edit and check; 6. ship it and retire the Goose program
+when the suite passes against the Rust one. Each of 2 to 6 gets its own
+written plan.
+
+**How it is built (his word, 2026-11-26: "using antigravity swarm
+abilities"):** an Antigravity swarm writes each change from the plan; the
+lead reads it, builds it, measures and tests it outside the swarm, and
+writes the records.
+
+**Mine, his to overrule:** the read tools come before the editing ones,
+because an agent can switch to the Rust server for looking while it still
+edits through the Goose one; and the suite's own server checks are tried
+as the judge before any new judge is written.
+
+## 2026-11-27T11:25Z — The Rust server forwards the tools it does not have yet to the Goose server
+
+Step 3 builds the 18 tools that read in the Rust `swan serve`. The other 10
+(the edit, run and rewrite tools) are passed unchanged to a Goose `swan
+serve` the Rust server starts on the same maps, until step 5 rebuilds them.
+So an agent can switch its server to the Rust program now and lose no tool.
+The owner chose this over a read-only Rust server on 2026-11-27 (option A
+in docs/superpowers/plans/2026-11-26-rust-serve-read-tools.md). Each
+forwarded tool is removed from the forward when its Rust version passes
+the suite.
+
+## 2026-11-27T13:17Z — The Rust server keeps to the MCP protocol: a call carries a handshake or its own protocol metadata
+
+The question (owner, 2026-11-27): the Goose server answers `tools/call` sent before any `initialize`; the Rust
+server (rmcp 3.12) answers it with -32602. Should the Rust server be as lenient? The owner asked for the answer
+from what agents need, researched first.
+
+What MCP is now: the 2026-07-28 revision retired the `initialize` handshake. A modern client sends a
+`server/discover` probe, or nothing, and every request carries its protocol version, client capabilities and
+client info in `params._meta`; a client that finds a pre-2026 server falls back to the handshake
+(https://py.sdk.modelcontextprotocol.io/protocol-versions/). The revisions before it require the handshake first
+(https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle).
+
+Measured on tiny-ts:
+
+| Request | Goose server | Rust server |
+|---|---|---|
+| `initialize`, then `tools/call` (every pre-2026 client) | answers | answers |
+| `server/discover` (a 2026-07-28 client's probe) | -32601 method not found | answers: versions 2024-11-05 to 2026-07-28 |
+| `tools/call` with 2026-07-28 `_meta`, no handshake | answers | answers |
+| `tools/call` with neither | answers | -32602, naming the missing `_meta` fields |
+
+Decided: strict, as rmcp is. Being lenient would only add an answer to the last row, a request that is neither
+version of the protocol: the server would have to guess the client's version and capabilities, which the 2026
+revision reads per request (to decide, for one, whether it may answer `input_required`). The known clients that
+skip the handshake do it when resuming an HTTP/SSE session after a server restart (python-sdk issues #423, #2579,
+Claude Code among them); Swan is served over stdio, one process per agent session, which the client starts and
+initializes itself. The refusal is immediate and names what is missing, so a client that gets it wrong learns why
+rather than hanging. The Rust server is also the one of the two that a current client reaches in one round trip.
+
+The checks are unchanged: under SWAN_SERVE_BIN the harness's `mcp_open` does the handshake a client does.
 
 ## 2026-11-27T15:40Z — A verify gate in a microVM, with the repo trusted there; then a four-arm experiment
 

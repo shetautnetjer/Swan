@@ -8,24 +8,47 @@
 // stages). A command whose stage is not carried over yet says so and exits
 // with NOT_CARRIED, so a comparison can tell "not yet" from "wrong".
 
+mod broke;
 mod change;
 mod db;
 mod diag;
+mod edit;
 mod fresh;
+mod gsort;
 mod gradle;
 mod graph;
 mod index;
+mod json;
+mod live;
+mod lsp;
+mod lspindex;
+mod modules;
+mod pipeline;
+mod pypatch;
 mod pyplan;
 mod query;
+mod run;
 mod rustproj;
 mod scip;
+mod seal;
+mod serve;
+mod serve_forward;
+mod serve_live;
+mod serve_read;
+mod serve_repo;
+mod serve_tools;
+mod serve_wings;
 mod stamp;
 mod structural;
+mod survey;
 mod syntax;
 mod sys;
 mod treesitter;
+mod tsproj;
+mod tspatch;
 mod util;
 mod walk;
+mod wings;
 
 use std::io::Write;
 use std::os::unix::ffi::OsStringExt;
@@ -36,12 +59,12 @@ const USAGE: &str = "\
 usage: swan map <repo> <out-dir> [--clean]  index or refresh; --clean bypasses all cached output
        swan doctor [--profile core|python-typescript] [--json]
        swan check <repo> <out-dir>      run compilers and linters into the map
-       swan broke <out-dir> <file>...   errors new in these files since last asked (exit 1 if any)
+       swan broke <out-dir> <file>...   errors new in these files since last asked (exit 1 if any; 3 if none but a file could not be asked)
        swan trust <repo>                let map, check and live answers run the repo's build files
        swan gradle-tasks <repo>         the Gradle tasks map would give scip-java (runs nothing)
        swan cargo-projects <repo>       the cargo projects map would run rust-analyzer in, with its settings (runs nothing)
        swan lsp-index <repo> <out-dir> <lang> <target.scip> [--within <folder>]   a SCIP index from the language's server (what swan map runs); --within: only that folder of the repo, the server started in it
-       swan lsp-ask <repo> <out-dir> <file> <method> [line col] [more]   one question to the file's language server
+       swan lsp-ask <repo> <out-dir> <file> <method> [line col] [more]   one question to the file's language server; line and col from 1, in the server's units (UTF-16 code units unless it says otherwise); more: members for the params, as JSON
        swan format <repo> <out-dir> <file>...
        swan test <repo> <out-dir> <name_path|file> [relative_path]
        swan index <flattened-dir> <db> [repo-root]
@@ -60,7 +83,7 @@ fn usage() -> ! {
     exit(2);
 }
 
-fn not_carried(command: &[u8], stage: u8) -> ! {
+pub(crate) fn not_carried(command: &[u8], stage: u8) -> ! {
     let mut msg = b"swan (rust): ".to_vec();
     msg.extend_from_slice(command);
     msg.extend_from_slice(format!(" is not carried over yet (stage {stage} of docs/rust-port.md)\n").as_bytes());
@@ -106,14 +129,21 @@ fn main() {
 
     // The same shapes, in the same order, as main() in src/swan.goose.
     if cmd == b"doctor" {
+        let home = run::swan_home();
+        let script = [&home[..], b"/scripts/doctor.py"].concat();
+        let mut argv: Vec<&[u8]> = vec![b"python3", b"-I", &script, b"--home", &home];
         for arg in &a[2..] {
             // Diagnose this executable's installation, never a caller-supplied
             // repository passed off as a different runtime home.
             if arg.as_slice() == b"--home" || arg.starts_with(b"--home=") {
                 usage();
             }
+            argv.push(arg);
         }
-        not_carried(cmd, 4);
+        let mut result: Vec<u8> = Vec::new();
+        let code = run::run_step(b"doctor", &argv, &home, &[b"PATH=/usr/local/bin:/usr/bin:/bin"], 60000, &mut result);
+        print(&result);
+        exit(code);
     } else if cmd == b"index" && n >= 4 {
         let mut report: Vec<u8> = Vec::new();
         index::index_main(&a[2], &a[3], if n > 4 { &a[4] } else { b"" }, false, &mut report);
@@ -174,10 +204,23 @@ fn main() {
         drop(db);
         print(&out);
     } else if cmd == b"map" && (n == 4 || (n == 5 && is(4, "--clean"))) {
-        not_carried(cmd, 4);
-    } else if cmd == b"syntax-index" && (n == 4 || (n == 6 && is(4, "--skip"))) {
-        let skip_go = n == 6 && is(5, "go");
-        if !syntax::syntax_index_main(&a[2], &a[3], skip_go) {
+        let mut report: Vec<u8> = Vec::new();
+        let ok = pipeline::map_main(&a[2], &a[3], &mut report, n == 5);
+        print(&report);
+        if !ok {
+            exit(1);
+        }
+    } else if cmd == b"syntax-index" && (n == 4 || (n == 6 && (is(4, "--skip") || is(4, "--skip-files")))) {
+        let skip_go = n == 6 && is(4, "--skip") && is(5, "go");
+        let mut skip = std::collections::HashSet::new();
+        if n == 6 && is(4, "--skip-files") {
+            let mut list = Vec::new();
+            if !sys::read_file(&a[5], &mut list) {
+                die(&[b"swan syntax-index: cannot read ", &a[5][..]].concat());
+            }
+            skip.extend(list.split(|&c| c == b'\n').filter(|p| !p.is_empty()).map(<[u8]>::to_vec));
+        }
+        if !syntax::syntax_index_main(&a[2], &a[3], skip_go, &skip) {
             exit(1);
         }
     } else if cmd == b"plan-python" && (n == 3 || n == 4) {
@@ -191,9 +234,21 @@ fn main() {
         }
         write_stdout(&pyplan::plan_python(&walk::Walk::default(), &abs_path(&a[2]), k));
     } else if cmd == b"scip-python-patch" && (n == 3 || (n == 4 && is(3, "--revert"))) {
-        not_carried(cmd, 4);
+        // Applies (or undoes) Swan's fixes on one file of scip-python: the
+        // reachability memo on pyright-internal.js, the package names and
+        // Python version on scip-python.js.
+        let r = if util::ends_with(&a[2], b"scip-python.js") { pypatch::pysite_file(&a[2], n == 4) } else { pypatch::pypatch_file(&a[2], n == 4) };
+        print(r);
+        if r == b"no match" {
+            exit(1);
+        }
     } else if cmd == b"scip-typescript-patch" && (n == 3 || (n == 4 && is(3, "--revert"))) {
-        not_carried(cmd, 4);
+        // Applies (or undoes) the stable names on one scip-typescript FileIndexer.js.
+        let r = tspatch::tspatch_file(&a[2], n == 4);
+        print(r);
+        if r == b"no match" {
+            exit(1);
+        }
     } else if cmd == b"stamp-bench" && n == 4 {
         if !stamp::stamp_bench_main(&a[2], &a[3]) {
             exit(1);
@@ -203,7 +258,12 @@ fn main() {
             exit(1);
         }
     } else if cmd == b"trust" && n == 3 {
-        not_carried(cmd, 4);
+        let mut report: Vec<u8> = Vec::new();
+        let ok = pipeline::trust_main(&a[2], &mut report);
+        print(&report);
+        if !ok {
+            exit(1);
+        }
     } else if cmd == b"gradle-tasks" && n == 3 {
         write_stdout(&gradle::gradle_scip_tasks(&walk::Walk::default(), &abs_path(&a[2])));
     } else if cmd == b"cargo-projects" && n == 3 {
@@ -211,11 +271,29 @@ fn main() {
     } else if cmd == b"check" && n == 4 {
         not_carried(cmd, 6);
     } else if cmd == b"broke" && n >= 4 {
-        not_carried(cmd, 6);
+        exit(broke::broke_main(&a[2], &a[3..]));
     } else if cmd == b"lsp-index" && (n == 6 || (n == 8 && is(6, "--within"))) {
-        not_carried(cmd, 5);
-    } else if cmd == b"lsp-ask" && n >= 6 {
-        not_carried(cmd, 5);
+        if !lspindex::lsp_index_main(&abs_path(&a[2]), &abs_path(&a[3]), &a[4], &a[5], if n == 8 { &a[7] } else { b"" }) {
+            exit(1);
+        }
+    } else if cmd == b"lsp-ask" && (6..=9).contains(&n) {
+        let Ok(method) = std::str::from_utf8(&a[5]) else { usage() };
+        let from_1 = |s: &[u8]| parse_int(s).filter(|&v| v >= 1 && v <= u32::MAX as i64).map(|v| v as u32);
+        let place = match n {
+            8 | 9 => match (from_1(&a[6]), from_1(&a[7])) {
+                (Some(line), Some(col)) => Some((line, col)),
+                _ => usage(),
+            },
+            _ => None,
+        };
+        let more: &[u8] = match n {
+            7 => &a[6],
+            9 => &a[8],
+            _ => b"",
+        };
+        if !live::lsp_ask_main(&a[2], &a[3], &a[4], method, place, more) {
+            exit(1);
+        }
     } else if cmd == b"format" && n >= 5 {
         not_carried(cmd, 6);
     } else if cmd == b"test" && n >= 5 {
@@ -223,9 +301,14 @@ fn main() {
     } else if cmd == b"diagnostics" && n == 4 {
         not_carried(cmd, 6);
     } else if cmd == b"serve" && n == 3 {
-        not_carried(cmd, 7);
+        exit(serve::serve_main(&a[2]));
     } else if cmd == b"serve" && (n == 2 || (n == 4 && is(2, "--maps"))) {
-        not_carried(cmd, 7);
+        let maps_root = if n == 4 {
+            a[3].clone()
+        } else {
+            [&run::swan_home()[..], b"/data"].concat()
+        };
+        exit(serve::serve_any(&maps_root));
     } else {
         usage();
     }
