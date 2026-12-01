@@ -3625,3 +3625,15 @@ Checked:
 - `tests/test_verify_guest_unit.py`, `tests/test_swan_verify_protect.py`, `tests/test_verify_stop_hook.py`: 16/16 passed.
 - `tests/verify_gate.sh`: 9/9 real Firecracker microVM cases passed in 52.8 s (including unbypassable host `--offline` egress after `sudo -n ip route del blackhole default`).
 - Scratch copy of `relate` (`swan-warm-relate-48b4e94bff63`, `--offline --no-cache`): planted type error in `relate/relate-error/src/lib.rs` failed in 19 s (22 s total, `guest_free_disk_gb: 10.16`, `unjudged: []`); reverted clean tree passed exit 0 (694 s).
+
+## 2026-12-01T21:31Z: `swan-space` Schema v2, manifest delegation, and host egress (`P2-3`)
+
+Added `spaces/schema/profile.schema.json`, upgraded `spaces/profiles/{dev-firecracker,re-qemu}.json` to `schema_version: 2`, and updated `scripts/swan-space` (`tests/test_swan_space.py`):
+- `re-qemu.json` now delegates exclusively via `delegate_manifest` (`SWAN_GREED_MANIFEST`, `../greed/spaces/re-qemu-manifest.json`, `~/Work/greed/spaces/re-qemu-manifest.json`) and fails closed exit 2 when missing.
+- Added `validate_profile` (requires `schema_version == 2`, exact `@version` on `npm_global`, rejects secret `host_staging` paths), Schema v2 `build-profile` (`python_venv`, pinned `toolchains`, `npm_global`, `host_staging`, `env_profile`, `verify_cmd`, `--manifest`), QEMU SLIRP `10.0.2.0/24` preservation on bake, `greed-re-*` `--replace` support, and host-enforced `cua spaces egress local:<vm> --deny all` on `fork --offline`.
+
+Checked:
+- `python3 -m unittest tests/test_swan_space.py`: 10/10 passed.
+- Live `scripts/swan-space doctor --json`: `ok: true` (`dev-firecracker`, `re-qemu`).
+- Live `scripts/swan-space fork swan-space-dev-base p2-smoke --offline`: `1.1.1.1:443` refused (`OSError: [Errno 101] Network is unreachable`) even after `sudo -n ip route del blackhole default` inside guest.
+- 5-trial `fork --offline` wall time: `[0.416, 0.414, 0.404, 0.407, 0.400]`, median `0.407 s`.

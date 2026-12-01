@@ -1,0 +1,32 @@
+{
+  "schema_version": 2,
+  "name": "dev-firecracker",
+  "description": "Headless Firecracker microVM for coding, indexing, and warm repo verification",
+  "kind": "microvm",
+  "runtime": "firecracker",
+  "image": "linux",
+  "headless": true,
+  "forkable": false,
+  "cpu": 8,
+  "memory": "8GB",
+  "network_bake": "default",
+  "network_analysis": "none",
+  "checkpoint": "swan-space-dev-base",
+  "packages": [
+    "sqlite3",
+    "zstd",
+    "libcurl4-openssl-dev",
+    "git",
+    "build-essential",
+    "pkg-config"
+  ],
+  "toolchains": {
+    "rust": "stable",
+    "go": "1.23.6",
+    "node": "22.14.0",
+    "python": true
+  },
+  "npm_global": [
+    "pyright@1.1.396"
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Swan Space Profile Schema v2",
+  "type": "object",
+  "required": ["schema_version", "name"],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "kind": { "enum": ["microvm", "vm"] },
+    "runtime": { "enum": ["firecracker", "qemu"] },
+    "image": { "type": "string" },
+    "headless": { "type": "boolean" },
+    "forkable": { "type": "boolean" },
+    "cpu": { "type": "integer", "minimum": 1 },
+    "memory": { "type": "string" },
+    "network_bake": { "const": "default" },
+    "network_analysis": { "enum": ["none", "default"] },
+    "checkpoint": { "type": "string" },
+    "packages": { "type": "array", "items": { "type": "string" } },
+    "python_venv": {
+      "type": "object",
+      "required": ["path", "packages"],
+      "properties": {
+        "path": { "type": "string" },
+        "packages": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "toolchains": {
+      "type": "object",
+      "properties": {
+        "rust": { "type": "string" },
+        "go": { "type": "string" },
+        "node": { "type": "string" },
+        "python": { "type": "boolean" }
+      }
+    },
+    "npm_global": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(@[^/]+/)?[^@]+@.+$" }
+    },
+    "host_staging": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "guest_dst"],
+        "properties": {
+          "name": { "type": "string" },
+          "src_env": { "type": "string" },
+          "src_default": { "type": "string" },
+          "guest_dst": { "type": "string" },
+          "mode": { "type": "string" },
+          "symlink": { "type": "string" },
+          "sha256_file": { "type": "string" }
+        }
+      }
+    },
+    "env_profile": {
+      "type": "object",
+      "required": ["path", "exports"],
+      "properties": {
+        "path": { "type": "string" },
+        "exports": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "verify_cmd": { "type": "string" },
+    "delegate_manifest": {
+      "type": "object",
+      "properties": {
+        "env": { "type": "string" },
+        "relative_candidates": { "type": "array", "items": { "type": "string" } },
+        "home_candidates": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

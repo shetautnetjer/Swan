@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "name": "re-qemu",
+  "description": "Forkable QEMU VM for offline reverse-engineering; delegates package/tool manifest to GREED",
+  "delegate_manifest": {
+    "env": "SWAN_GREED_MANIFEST",
+    "relative_candidates": [
+      "../greed/spaces/re-qemu-manifest.json"
+    ],
+    "home_candidates": [
+      "~/Work/greed/spaces/re-qemu-manifest.json"
+    ]
+  }
+}
