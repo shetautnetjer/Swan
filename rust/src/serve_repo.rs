@@ -207,12 +207,13 @@ pub(crate) fn list_maps(maps: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
 }
 
 // Files changed since the map's SCIP run, or added since.
-fn stale_count(db: &Db, fresh: &Fresh) -> i64 {
-    let Ok(fs) = db.prepare(b"SELECT file FROM files") else {
-        return 0;
-    };
+fn stale_count(db: &Db, fresh: &Fresh) -> Result<i64, Vec<u8>> {
+    let fs = db.prepare(b"SELECT file FROM files")?;
     let mut n: i64 = 0;
-    while matches!(fs.step(), Ok(true)) {
+    loop {
+        if !fs.step()? {
+            break;
+        }
         let f = fs.col_text(0);
         if fresh.is_stale(&f) {
             n += 1;
@@ -221,7 +222,7 @@ fn stale_count(db: &Db, fresh: &Fresh) -> i64 {
     drop(fs);
     let mut added = Vec::new();
     n += fresh.new_files(db, &mut added);
-    n
+    Ok(n)
 }
 
 // Points `cur` at the map for `path` (its own root, or the nearest mapped root
@@ -302,7 +303,7 @@ pub(crate) fn select_open(
     let sel_root = cur.as_ref().map(|s| s.root.as_slice()).unwrap_or(&[]);
     let syms = parse_int(&meta_value(&snap.db, b"symbols")).unwrap_or(0);
     let files = parse_int(&meta_value(&snap.db, b"files")).unwrap_or(0);
-    let stale = stale_count(&snap.db, &snap.fresh);
+    let stale = stale_count(&snap.db, &snap.fresh)?;
     let skipped = if built { pipeline::map_held_indexers() } else { Vec::new() };
     let mut out = Vec::new();
     out.extend_from_slice(b"{\"root\":");
@@ -459,5 +460,22 @@ mod tests {
         assert_eq!(v["switched"], true, "{v}");
         assert_eq!(v["skipped"], "scip-java (Maven)", "{v}");
         assert!(cur.is_some());
+    }
+
+    #[test]
+    fn stale_count_propagates_sqlite_error() {
+        let dir = ScratchDir::new("stale-count-err");
+        let db_path = dir.0.join("swan.db");
+        let db = Db::open(db_path.to_str().unwrap().as_bytes()).unwrap();
+        db.exec_or_die(
+            b"CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+              CREATE TABLE files (file TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL, hash INTEGER NOT NULL, edited_mtime INTEGER NOT NULL);
+              CREATE TABLE documents (file TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL, hash INTEGER NOT NULL);",
+        );
+        let fresh = Fresh::try_load(&db).unwrap();
+        db.exec_or_die(b"DROP TABLE files;");
+        let err = stale_count(&db, &fresh).unwrap_err();
+        let msg = String::from_utf8_lossy(&err);
+        assert!(msg.contains("no such table: files"), "{msg}");
     }
 }
