@@ -106,7 +106,7 @@
     "bytes": 86176,
     "files": 276,
     "scope": "bounded textual receipts/logs/transcripts; excludes binaries, databases and large fixture data",
-    "host_path": "/home/aya-hmw/aya/sandbox/swan-request-policy-2026-11-06/swan-request-build-policy-evidence-2026-11-06.tar.gz"
+    "host_path": "<host-sandbox>/swan-request-policy-2026-11-06/swan-request-build-policy-evidence-2026-11-06.tar.gz"
   },
   "date": "2026-11-06",
   "stage": "isolated Linux qualification; pull request pending integration",

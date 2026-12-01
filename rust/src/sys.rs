@@ -78,6 +78,27 @@ pub fn write_file(p: &[u8], data: &[u8]) -> bool {
     fs::write(path(p), data).is_ok()
 }
 
+/// Replaces the file with all of `data`, or leaves it as it was: the data
+/// goes to a new file beside it (its name, a tag of this write's own and
+/// ".tmp"), is flushed to disk and renamed over it (Goose's
+/// write_file_atomic). False, with the new file removed, when any step fails.
+pub fn write_file_atomic(p: &[u8], data: &[u8]) -> bool {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let tag = format!(".{:x}-{:x}-{:x}.tmp", std::process::id(), time_ns() as u64, WRITES.fetch_add(1, Ordering::Relaxed));
+    let tmp = [p, tag.as_bytes()].concat();
+    let written = match fs::OpenOptions::new().write(true).create_new(true).open(path(&tmp)) {
+        Ok(mut f) => f.write_all(data).is_ok() && f.sync_all().is_ok(),
+        Err(_) => return false,
+    };
+    if written && fs::rename(path(&tmp), path(p)).is_ok() {
+        return true;
+    }
+    let _ = fs::remove_file(path(&tmp));
+    false
+}
+
 /// Makes one folder; true if one is there afterwards (Goose's make_dir).
 pub fn make_dir(p: &[u8]) -> bool {
     let _ = fs::create_dir(path(p));
@@ -129,6 +150,97 @@ pub fn wait_code(mut child: std::process::Child) -> i32 {
     match child.wait() {
         Ok(s) => s.code().or_else(|| s.signal().map(|g| 128 + g)).unwrap_or(-1),
         Err(_) => -1,
+    }
+}
+
+/// Where argv[0] may be: itself when it names a folder, else each folder of
+/// the PATH the program will have (an entry of `env`, else this process's),
+/// in order, as swan_run and swan_spawn try them.
+fn places_of(first: &[u8], env: &[&[u8]]) -> Vec<Vec<u8>> {
+    if first.contains(&b'/') {
+        return vec![first.to_vec()];
+    }
+    let ours = env.iter().find(|e| e.starts_with(b"PATH=")).map(|e| e[5..].to_vec());
+    let dirs = ours.or_else(|| std::env::var_os("PATH").map(|v| v.into_vec())).unwrap_or_default();
+    if dirs.is_empty() {
+        return Vec::new();
+    }
+    dirs.split(|&b| b == b':').filter(|dir| dir.len() + first.len() + 2 < 4096).map(|dir| [dir, b"/", first].concat()).collect()
+}
+
+/// Sets "K=V" entries over the environment a program is started with.
+pub fn set_env<E: AsRef<[u8]>>(c: &mut std::process::Command, env: &[E]) {
+    for e in env {
+        let e = e.as_ref();
+        if let Some(eq) = e.iter().position(|&b| b == b'=') {
+            c.env(OsStr::from_bytes(&e[..eq]), OsStr::from_bytes(&e[eq + 1..]));
+        }
+    }
+}
+
+/// Starts argv in `cwd`, with `env` ("K=V" entries) set over this
+/// process's environment, nothing to read, and its output and errors going
+/// to `log` (native/swan_sys.c, swan_spawn). Ok is its pid, to be waited
+/// for with wait_any. A program that cannot be started is said in the log
+/// in the words swan_spawn's child says it, and Err is the exit code that
+/// child ends with.
+pub fn spawn_job(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], log: &[u8]) -> Result<i64, i32> {
+    use std::io::Write;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let Some((first, rest)) = argv.split_first() else {
+        return Err(-1);
+    };
+    // Where argv[0] may be: itself when it names a folder, else each folder
+    // of the PATH the program will have, tried in order (as in `run`).
+    let places = places_of(first, env);
+    let logf = fs::File::create(path(log)).ok();
+    let mut why = libc::ENOENT;
+    for place in &places {
+        let mut c = Command::new(OsStr::from_bytes(place));
+        c.arg0(OsStr::from_bytes(first)).args(rest.iter().map(|a| OsStr::from_bytes(a))).stdin(Stdio::null());
+        if let Some(f) = &logf {
+            if let (Ok(o), Ok(e)) = (f.try_clone(), f.try_clone()) {
+                c.stdout(o).stderr(e);
+            }
+        }
+        if !cwd.is_empty() {
+            c.current_dir(path(cwd));
+        }
+        set_env(&mut c, env);
+        match c.spawn() {
+            // The handle is let go: wait_any takes the pid's end.
+            Ok(started) => return Ok(started.id() as i64),
+            Err(e) => why = e.raw_os_error().unwrap_or(libc::ENOENT),
+        }
+    }
+    if let Some(mut f) = logf {
+        let _ = f.write_all(&[b"swan_spawn: cannot run ", &first[..], b": ", &strerror(why)[..], b"\n"].concat());
+    }
+    Err(127)
+}
+
+/// Waits for any program started by spawn_job: its pid and its exit code
+/// (128 + the signal that ended it), or None when none are left
+/// (native/swan_sys.c, swan_wait_any).
+pub fn wait_any() -> Option<(i64, i32)> {
+    let mut status: libc::c_int = 0;
+    loop {
+        let pid = unsafe { libc::waitpid(-1, &mut status, 0) };
+        if pid < 0 {
+            if errno() == libc::EINTR {
+                continue;
+            }
+            return None;
+        }
+        let code = if libc::WIFEXITED(status) {
+            libc::WEXITSTATUS(status)
+        } else if libc::WIFSIGNALED(status) {
+            128 + libc::WTERMSIG(status)
+        } else {
+            -1
+        };
+        return Some((pid as i64, code));
     }
 }
 
@@ -218,6 +330,14 @@ impl WriterLock {
         Ok(WriterLock { fd })
     }
 
+    /// Failure and timeout: only closed, since a child that outlives the
+    /// run may still be writing (native/swan_sys.c, swan_writer_unlock).
+    pub fn unlock(self) {
+        unsafe {
+            libc::close(self.fd);
+        }
+    }
+
     /// Success only: all foreground jobs and publication have completed.
     /// Idle build servers may retain copies of this open file description,
     /// so the lock is released, not just the descriptor closed.
@@ -232,6 +352,12 @@ impl WriterLock {
 /// An environment variable's value; empty when unset.
 pub fn env(name: &[u8]) -> Vec<u8> {
     std::env::var_os(OsStr::from_bytes(name)).map(|v| v.into_vec()).unwrap_or_default()
+}
+
+/// An environment variable's value, where the variable is set at all (Goose's
+/// `env` says so apart from the value: one set to nothing is still set).
+pub fn env_set(name: &[u8]) -> Option<Vec<u8>> {
+    std::env::var_os(OsStr::from_bytes(name)).map(|v| v.into_vec())
 }
 
 /// Goose's write_stderr: the bytes as they are, no line end added.
@@ -307,6 +433,142 @@ pub fn run_capture(argv: &[&[u8]], cwd: &[u8], timeout_ms: u64) -> Option<(i32, 
                 return None;
             }
         }
+    }
+}
+
+/// Runs argv (argv[0] looked up on the PATH the program itself will have)
+/// in `cwd` (empty: this process's), with `env` entries ("NAME=value") set
+/// over this process's environment, nothing to read, and a process group of
+/// its own. Appends what it writes to `out` and `err`. Returns its exit
+/// code, 128 + the signal that ended it, 127 when it could not be started
+/// (the reason goes to `err`), or -2 after killing its whole group at
+/// `timeout_ms` (0: no deadline). The deadline holds for its output and for
+/// its exit, even when it exits and a child of it keeps the output open
+/// (native/swan_sys.c, swan_run).
+pub fn run(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], timeout_ms: i64, out: &mut Vec<u8>, err: &mut Vec<u8>) -> i32 {
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let Some((first, rest)) = argv.split_first() else {
+        err.extend_from_slice(b"swan_run: cannot start");
+        return -1;
+    };
+    // The program swan_run starts says these two itself, on the way out
+    // with 127, before it becomes argv[0]; here the same words are written
+    // for it.
+    if !cwd.is_empty() {
+        let seen = fs::metadata(path(cwd)).map_err(|e| e.raw_os_error().unwrap_or(libc::ENOENT)).and_then(|m| if m.is_dir() { Ok(()) } else { Err(libc::ENOTDIR) });
+        if let Err(code) = seen {
+            err.extend_from_slice(b"chdir: ");
+            err.extend_from_slice(&strerror(code));
+            err.push(b'\n');
+            return 127;
+        }
+    }
+    // Where argv[0] may be: itself when it names a folder, else each folder
+    // of the PATH the program will have (an entry of `env`, else this
+    // process's), tried in order until one starts, as swan_run does.
+    let places = places_of(first, env);
+    let mut child = None;
+    let mut why = libc::ENOENT;
+    for place in &places {
+        let mut c = Command::new(OsStr::from_bytes(place));
+        c.arg0(OsStr::from_bytes(first)).args(rest.iter().map(|a| OsStr::from_bytes(a)));
+        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+        if !cwd.is_empty() {
+            c.current_dir(path(cwd));
+        }
+        set_env(&mut c, env);
+        match c.spawn() {
+            Ok(started) => {
+                child = Some(started);
+                break;
+            }
+            Err(e) => why = e.raw_os_error().unwrap_or(libc::ENOENT),
+        }
+    }
+    let Some(mut child) = child else {
+        err.extend_from_slice(b"swan_run: cannot run ");
+        err.extend_from_slice(first);
+        err.extend_from_slice(b": ");
+        err.extend_from_slice(&strerror(why));
+        err.push(b'\n');
+        return 127;
+    };
+    let group = child.id() as i32;
+    let deadline = if timeout_ms > 0 { Some(Instant::now() + Duration::from_millis(timeout_ms as u64)) } else { None };
+    // Kept until the end: dropping one closes it.
+    let streams = (child.stdout.take(), child.stderr.take());
+    let mut fds = [
+        libc::pollfd { fd: streams.0.as_ref().map_or(-1, |s| s.as_raw_fd()), events: libc::POLLIN, revents: 0 },
+        libc::pollfd { fd: streams.1.as_ref().map_or(-1, |s| s.as_raw_fd()), events: libc::POLLIN, revents: 0 },
+    ];
+    let mut open_fds = fds.iter().filter(|f| f.fd >= 0).count();
+    let mut timed_out = false;
+    let mut buf = vec![0u8; 65536];
+    while open_fds > 0 {
+        let mut wait: i32 = -1;
+        if let Some(d) = deadline {
+            let left = d.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                timed_out = true;
+                break;
+            }
+            wait = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+        }
+        let r = unsafe { libc::poll(fds.as_mut_ptr(), 2, wait) };
+        if r < 0 {
+            if errno() == libc::EINTR {
+                continue;
+            }
+            break;
+        }
+        for (i, f) in fds.iter_mut().enumerate() {
+            if f.fd < 0 || (f.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) == 0 {
+                continue;
+            }
+            let n = unsafe { libc::read(f.fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+            if n > 0 {
+                (if i == 0 { &mut *out } else { &mut *err }).extend_from_slice(&buf[..n as usize]);
+            } else {
+                f.fd = -1; // closed below, with its stream
+                open_fds -= 1;
+            }
+        }
+    }
+    // Both streams can close while the program keeps running (it redirected
+    // them, or handed them to a child): the deadline still holds.
+    let mut status = None;
+    while !timed_out {
+        match child.try_wait() {
+            Ok(Some(s)) => {
+                status = Some(s);
+                break;
+            }
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        match deadline {
+            Some(d) if Instant::now() >= d => timed_out = true,
+            Some(_) => std::thread::sleep(Duration::from_millis(20)),
+            None => break,
+        }
+    }
+    if timed_out {
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    drop(streams);
+    let status = match status {
+        Some(s) => Some(s),
+        None => child.wait().ok(),
+    };
+    if timed_out {
+        return -2;
+    }
+    match status {
+        Some(s) => s.code().or_else(|| s.signal().map(|g| 128 + g)).unwrap_or(-1),
+        None => -1,
     }
 }
 

@@ -14,6 +14,18 @@ libc = "0.2.191"
 memchr = "2.8"
 # Bundles SQLite 3.54.1, the release goose-sqlite builds (commit c759de7).
 libsqlite3-sys = { version = "=0.40.0", features = ["bundled"] }
+# The language-server client (lsp.rs): lsp-server's Message frames the
+# JSON-RPC on the server's stdin and stdout; lsp-types reads its answers.
+lsp-server = "0.10"
+lsp-types = "0.97"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The SCIP index that swan lsp-index writes.
+scip = "0.10"
+# swan serve's MCP server (step 3): the official Rust SDK on stdin/stdout, and the
+# runtime it needs. Chosen in docs/rust-port.md's crate table.
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "io-std"] }
 
 [build-dependencies]
 # Builds tree-sitter and the grammars from goose-treesitter's own C (build.rs).
@@ -22,6 +34,14 @@ cc = "=1.11.2"
 [[bin]]
 name = "port-trees"
 path = "src/bin/port-trees.rs"
+
+[[bin]]
+name = "port-json"
+path = "src/bin/port-json.rs"
+
+[[bin]]
+name = "port-sort"
+path = "src/bin/port-sort.rs"
 
 [profile.release]
 opt-level = 3
