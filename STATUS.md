@@ -3644,6 +3644,15 @@ Checked:
 - Live `scripts/swan-space fork swan-space-dev-base p2-smoke --offline`: `1.1.1.1:443` refused (`OSError: [Errno 101] Network is unreachable`) even after `sudo -n ip route del blackhole default` inside guest.
 - 5-trial `fork --offline` wall time: `[0.416, 0.414, 0.404, 0.407, 0.400]`, median `0.407 s`.
 
+## 2026-12-01T22:15Z: bump `wings/` submodule to Rust `spread-wings` (`P1-14`)
+
+Updated the `wings/` submodule gitlink from Goose `049fe53` to Rust `spread-wings/main` `78510a0` (schema 9 with `call_edges_callee` and `files_community` indexes), switched `scripts/build.sh` to build `wings/Cargo.toml` with `cargo build --release --locked`, and extended `scripts/swan-up` `cmd_pack` to collect compiled Rust crate licenses for `wings/`.
+
+Verified:
+- `swan-test-v4` microVM `scripts/space-test.sh`: exit 0 (58 + 336 Goose checks, 95 Python tests, cosmetic/layer/piece/path-hygiene checks all passed).
+- `bin/spread-wings` size: 8,226,168 bytes (7.9 MiB, vs 33.5 MB Goose baseline; zero `goose runtime error` strings); `fixtures/tiny-ts` index writes `meta.schema = 9` and creates `call_edges_callee` and `files_community`.
+- Scratch `rea` (`8,709` files, `65,152` definitions, `324,767` call links): schema 9 `overview` 3-trial median `1,470.2 ms` (`[1460.8, 1470.2, 1477.4]`, 25 communities, vs 94 s Goose baseline).
+
 ## 2026-12-01T22:24Z: port symbol editing and `rename_symbol` to Rust (`P1-9`)
 
 Ported `Target`, `EditMode`, `resolve_target`, `shift_span`, `end_of`, `used_by`, `edit_symbol`, and `rename_symbol` (including method-family and Python class-attribute-family recursive CTEs) from `src/edit.goose` into `rust/src/edit.rs`. Dispatched `replace_symbol_body`, `insert_after_symbol`, `insert_before_symbol`, and `rename_symbol` natively in `rust/src/serve.rs` (releasing the read snapshot via `snap.end_tx()` and setting `PRAGMA busy_timeout = 5000`), removed those 4 tools from `rust/src/serve_forward.rs`, and added `rust/tests/edit_symbols.rs`.
