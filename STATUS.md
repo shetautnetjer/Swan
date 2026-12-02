@@ -3689,3 +3689,13 @@ Verified in `swan-test-v4` microVM:
 - `cargo test --release --manifest-path rust/Cargo.toml`: 100% pass (incl. `format_and_test` across TypeScript/Python/Rust with `SWAN_GOOSE_SERVE` unset).
 - `SWAN_TRUST_BUILD=1 SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check lang`: 131 checks passed, 0 failed with zero Goose forwarding.
 - `affected_tests` SQL traversal on `fixtures/tiny-ts` (`summary`): `0.25 ms` (`<= 50 ms`).
+
+## 2026-12-02T11:48Z: port Java/Kotlin/C# live LSP and drop `serve_forward` (`P1-13a`)
+
+Ported `java_source_paths` (`rust/src/modules.rs`), IntelliJ workspace import notification tracking (`intellij/workspaceImportStatus`, `intellij/importLog`, `intellij/workspaceImportState`, `ij_server`, `ij_ready`, `importing`, `import_failed` in `rust/src/lsp.rs`), and IntelliJ import completion wait + `import_failed` refusal (`rust/src/live.rs`). Deleted `rust/src/serve_forward.rs`, removed `mod serve_forward;` and the `NOT_CARRIED` note from `rust/src/main.rs`, removed `Forwarder` and `goose_live` from `rust/src/serve.rs`, updated `rust/tests/serve.rs`, and added `rust/tests/serve_live_jvm_cs.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 100% pass (incl. `serve_live_jvm_cs` 4/4 with `{java_source_paths}`, mock IntelliJ import wait & `import_failed` refusal, and real `fixtures/tiny-java`, `tiny-kt`, `tiny-cs` with `SWAN_GOOSE_SERVE` unset).
+- Rust `bin/swan` (no Goose `bin/swan` on disk) with `SWAN_TRUST_BUILD=1 SWAN_SERVE_BIN=bin/swan bin/swan-check live game kotlin`: `70/70` passed (`28/28` live, `36/36` game, `6/6` kotlin).
+- Kotlin diagnostic latency on `fixtures/tiny-kt` (`SWAN_TRUST_BUILD=1`): cold with Gradle import `8679 ms`, warm after edit `525 ms` (`0.525 s`), warm after undo `459 ms` (`0.459 s`, `<= 8.0 s`).
+

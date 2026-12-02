@@ -480,27 +480,27 @@ fn unknown_tool_answers_unknown_tool() {
     assert_eq!(text, "unknown tool: no_such_tool");
 }
 
-// a forwarded tool without SWAN_GOOSE_SERVE (unset or empty) returns an MCP error naming the env var
+// live get_diagnostics for Java/C# is handled natively without SWAN_GOOSE_SERVE
 #[test]
-fn forwarded_tool_without_swan_goose_serve_returns_error() {
+fn jvm_and_cs_live_diagnostics_do_not_forward_to_goose() {
     let mut srv_unset =
-        Server::start_initialized_with_env_changes("forward-unset-env", &[], &["SWAN_GOOSE_SERVE"]);
+        Server::start_initialized_with_env_changes("native-jvm-cs-unset", &[], &["SWAN_GOOSE_SERVE"]);
     let (is_error, text) = srv_unset.call_tool_raw(
         "get_diagnostics",
         json!({"live": true, "relative_path": "Main.java"}),
     );
-    assert!(is_error, "expected MCP tool error when unset, got ok: {text}");
-    assert!(text.contains("SWAN_GOOSE_SERVE"), "{text}");
+    assert!(is_error, "expected error for missing Main.java, got ok: {text}");
+    assert!(!text.contains("SWAN_GOOSE_SERVE"), "unexpected Goose forward: {text}");
     assert_eq!(srv_unset.close_and_wait(), 0);
 
     let mut srv_empty =
-        Server::start_initialized_with_env("forward-empty-env", &[("SWAN_GOOSE_SERVE", "")]);
+        Server::start_initialized_with_env("native-jvm-cs-empty", &[("SWAN_GOOSE_SERVE", "")]);
     let (is_error2, text2) = srv_empty.call_tool_raw(
         "get_diagnostics",
         json!({"live": true, "relative_path": "Main.cs"}),
     );
-    assert!(is_error2, "expected MCP tool error when empty, got ok: {text2}");
-    assert!(text2.contains("SWAN_GOOSE_SERVE"), "{text2}");
+    assert!(is_error2, "expected error for missing Main.cs, got ok: {text2}");
+    assert!(!text2.contains("SWAN_GOOSE_SERVE"), "unexpected Goose forward: {text2}");
     assert_eq!(srv_empty.close_and_wait(), 0);
 }
 

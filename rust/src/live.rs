@@ -867,7 +867,8 @@ mod tests {
         let make = |seq: u64, version: Option<i64>| {
             let mut published = HashMap::new();
             published.insert(key.clone(), Published { seq, version, diagnostics: vec![json!({"message": "err"})] });
-            Heard { published, publishes: seq, working: HashMap::new(), ended: HashMap::new(), quiescent: None, status: None, last_heard: Instant::now() }
+            let now = Instant::now();
+            Heard { published, publishes: seq, working: HashMap::new(), ended: HashMap::new(), quiescent: None, status: None, ij_server: false, ij_ready: false, importing: false, import_logged: false, import_failed: None, started_at: now, last_heard: now }
         };
 
         let h1 = make(1, Some(1));

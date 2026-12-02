@@ -22,7 +22,6 @@ use crate::fresh::Fresh;
 use crate::index::SCHEMA_VERSION;
 use crate::query::meta_value;
 use crate::run;
-use crate::serve_forward::{self, ForwardTarget, Forwarder};
 use crate::serve_live::{self, LiveManager};
 use crate::serve_read;
 use crate::serve_repo::{self, Selected};
@@ -109,56 +108,22 @@ pub(crate) fn open_map_snapshot(db_path: &[u8]) -> Result<MapSnapshot, Vec<u8>> 
 pub(crate) struct SwanServer {
     maps_root: Vec<u8>,
     selected: Arc<Mutex<Option<Selected>>>,
-    forward: Arc<Mutex<Forwarder>>,
     live: Arc<Mutex<LiveManager>>,
 }
 
 impl SwanServer {
     fn for_map(maps_root: Vec<u8>, selected: Selected) -> Self {
-        let target = ForwardTarget::Map(selected.map.clone());
         Self {
             maps_root,
             selected: Arc::new(Mutex::new(Some(selected))),
-            forward: Arc::new(Mutex::new(Forwarder::new(target))),
             live: Arc::new(Mutex::new(LiveManager::new(true))),
         }
     }
 
     fn for_maps(maps_root: Vec<u8>) -> Self {
-        let target = ForwardTarget::MapsDir(maps_root.clone());
         Self {
             maps_root,
             selected: Arc::new(Mutex::new(None)),
-            forward: Arc::new(Mutex::new(Forwarder::new(target))),
-            live: Arc::new(Mutex::new(LiveManager::new(false))),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_map_with_goose_bin(
-        maps_root: Vec<u8>,
-        selected: Selected,
-        bin: Option<std::ffi::OsString>,
-    ) -> Self {
-        let target = ForwardTarget::Map(selected.map.clone());
-        Self {
-            maps_root,
-            selected: Arc::new(Mutex::new(Some(selected))),
-            forward: Arc::new(Mutex::new(Forwarder::with_bin_override(target, bin))),
-            live: Arc::new(Mutex::new(LiveManager::new(true))),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_maps_with_goose_bin(
-        maps_root: Vec<u8>,
-        bin: Option<std::ffi::OsString>,
-    ) -> Self {
-        let target = ForwardTarget::MapsDir(maps_root.clone());
-        Self {
-            maps_root,
-            selected: Arc::new(Mutex::new(None)),
-            forward: Arc::new(Mutex::new(Forwarder::with_bin_override(target, bin))),
             live: Arc::new(Mutex::new(LiveManager::new(false))),
         }
     }
@@ -212,28 +177,6 @@ impl SwanServer {
                     String::from_utf8_lossy(&e).into_owned(),
                 )]),
             };
-        }
-        // Live diagnostics for Java, Kotlin and C# stay the Goose server's (decision A): the Rust `Live` has never run
-        // their servers (HANDOFF.md: Java's entry needs {java_source_paths}, Kotlin the wait for its Gradle import).
-        let goose_live = name == "get_diagnostics"
-            && args.get("live").and_then(serde_json::Value::as_bool) == Some(true)
-            && args
-                .get("relative_path")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|p| serve_live::lang_of_file(p.as_bytes()))
-                .is_some_and(|l| matches!(l, "java" | "kotlin" | "csharp"));
-        if goose_live || serve_forward::is_forwarded_tool(name) {
-            let mut cur = self.selected.lock().unwrap_or_else(|e| e.into_inner());
-            let prev = cur.clone();
-            let mut fwd = self.forward.lock().unwrap_or_else(|e| e.into_inner());
-            let res = fwd.call(name, args, &self.maps_root, &mut cur);
-            let next = cur.clone();
-            drop(fwd);
-            drop(cur);
-            if prev != next {
-                self.live.lock().unwrap_or_else(|e| e.into_inner()).on_repo_switch();
-            }
-            return res;
         }
         let is_read = serve_read::is_read_tool(name);
         let is_edit = matches!(
@@ -530,7 +473,6 @@ where
     R: AsyncRead + Send + Unpin + 'static,
     W: AsyncWrite + Send + Unpin + 'static,
 {
-    let forward = server.forward.clone();
     let live = server.live.clone();
     let code = match serve_server(server, (reader, writer)).await {
         Ok(running) => match running.waiting().await {
@@ -555,7 +497,6 @@ where
         }
     };
     live.lock().unwrap_or_else(|e| e.into_inner()).stop();
-    forward.lock().unwrap_or_else(|e| e.into_inner()).shutdown();
     code
 }
 
