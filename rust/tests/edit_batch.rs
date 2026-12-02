@@ -259,3 +259,42 @@ fn rewrite_and_atomic_batch_rollback_without_goose() {
     assert!(err, "stale rewrite_pattern should refuse: {stale_txt}");
     assert!(stale_txt.contains("changed since the map was built"));
 }
+
+#[test]
+fn rewrite_pattern_rejects_path_traversal_outside_repo() {
+    let (mut srv, repo, _db) = Server::start_mapped("traversal", "fixtures/tiny-rs");
+    let outside = repo.parent().unwrap().join("outside.rs");
+    let orig = b"fn f() -> i32 { self.x * self.x }\n";
+    fs::write(&outside, orig).unwrap();
+
+    let (err, txt) = srv.call_tool(
+        "rewrite_pattern",
+        json!({
+            "pattern": "self.$F * self.$F",
+            "rewrite": "self.$F.pow(2)",
+            "relative_path": "../outside.rs",
+            "apply": true
+        }),
+    );
+    assert!(err, "rewrite_pattern should reject ../outside.rs: {txt}");
+    assert!(
+        txt.contains("relative_path must stay inside the repository"),
+        "expected path-traversal error, got: {txt}"
+    );
+    assert_eq!(fs::read(&outside).unwrap(), orig, "outside.rs was modified");
+
+    let (err_plan, txt_plan) = srv.call_tool(
+        "rewrite_pattern",
+        json!({
+            "pattern": "self.$F * self.$F",
+            "rewrite": "self.$F.pow(2)",
+            "relative_path": "../outside.rs",
+            "apply": false
+        }),
+    );
+    assert!(err_plan, "rewrite_pattern plan should reject ../outside.rs: {txt_plan}");
+    assert!(
+        txt_plan.contains("relative_path must stay inside the repository"),
+        "expected path-traversal error on plan, got: {txt_plan}"
+    );
+}

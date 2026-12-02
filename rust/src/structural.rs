@@ -17,10 +17,32 @@ const STRUCT_LANGS: [&[u8]; 17] = [
     b"hlsl", b"wgsl", b"gdscript", b"csharp", b"php",
 ];
 
+fn valid_rel_in_repo(root: &[u8], rel: &[u8]) -> bool {
+    if rel.is_empty() {
+        return true;
+    }
+    if rel[0] == b'/' || rel.split(|&c| c == b'/').any(|part| part == b"..") {
+        return false;
+    }
+    let Some(canon_root) = sys::realpath(root) else {
+        return false;
+    };
+    let joined = [root, b"/", rel].concat();
+    if let Some(canon_target) = sys::realpath(&joined) {
+        if !crate::serve_repo::map_covers(&canon_root, &canon_target) {
+            return false;
+        }
+    }
+    true
+}
+
 // The repo's files under rel with a grammar (of `lang`, if given), relative
 // to the repo, one per line.
 fn structural_files(fr: &Fresh, root: &[u8], rel: &[u8], lang: &[u8]) -> Vec<u8> {
     let mut files: Vec<u8> = Vec::new();
+    if !valid_rel_in_repo(root, rel) {
+        return files;
+    }
     let base: Vec<u8> = if !rel.is_empty() { [root, b"/", rel].concat() } else { root.to_vec() };
     let mut take = |full: &[u8]| {
         let l = language_of_path(full);
@@ -63,6 +85,10 @@ pub fn search_pattern(db: &Db, fr: &Fresh, pattern: &[u8], lang: &[u8], rel: &[u
     }
     if root[root.len() - 1] == b'/' {
         root.pop();
+    }
+    if !valid_rel_in_repo(&root, rel) {
+        out.extend_from_slice(b"relative_path must stay inside the repository");
+        return false;
     }
     let files = structural_files(fr, &root, rel, lang);
     let mut skipped: Vec<u8> = Vec::new();
@@ -298,7 +324,14 @@ fn flush_rewrite_file(
         }
         updated.extend_from_slice(&cur_text[at..]);
         let path = [root, b"/", cur].concat();
-        if sys::write_file_atomic(&path, &updated) {
+        let inside = cur.first() != Some(&b'/')
+            && !cur.split(|&c| c == b'/').any(|part| part == b"..")
+            && sys::realpath(root)
+                .zip(sys::realpath(&path))
+                .is_some_and(|(canon_root, canon_target)| {
+                    crate::serve_repo::map_covers(&canon_root, &canon_target)
+                });
+        if inside && sys::write_file_atomic(&path, &updated) {
             let mut k = cuts.len();
             while k > 0 {
                 k -= 1;
@@ -352,6 +385,10 @@ pub fn rewrite_pattern(
     }
     if root[root.len() - 1] == b'/' {
         root.pop();
+    }
+    if !valid_rel_in_repo(&root, rel) {
+        out.extend_from_slice(b"relative_path must stay inside the repository");
+        return false;
     }
 
     let mut skipped: Vec<u8> = Vec::new();
