@@ -3652,3 +3652,12 @@ Verified:
 - `swan-test-v4` microVM `scripts/space-test.sh`: exit 0 (58 + 336 Goose checks, 95 Python tests, cosmetic/layer/piece/path-hygiene checks all passed).
 - `bin/spread-wings` size: 8,226,168 bytes (7.9 MiB, vs 33.5 MB Goose baseline; zero `goose runtime error` strings); `fixtures/tiny-ts` index writes `meta.schema = 9` and creates `call_edges_callee` and `files_community`.
 - Scratch `rea` (`8,709` files, `65,152` definitions, `324,767` call links): schema 9 `overview` 3-trial median `1,470.2 ms` (`[1460.8, 1470.2, 1477.4]`, 25 communities, vs 94 s Goose baseline).
+
+## 2026-12-01T22:24Z: port symbol editing and `rename_symbol` to Rust (`P1-9`)
+
+Ported `Target`, `EditMode`, `resolve_target`, `shift_span`, `end_of`, `used_by`, `edit_symbol`, and `rename_symbol` (including method-family and Python class-attribute-family recursive CTEs) from `src/edit.goose` into `rust/src/edit.rs`. Dispatched `replace_symbol_body`, `insert_after_symbol`, `insert_before_symbol`, and `rename_symbol` natively in `rust/src/serve.rs` (releasing the read snapshot via `snap.end_tx()` and setting `PRAGMA busy_timeout = 5000`), removed those 4 tools from `rust/src/serve_forward.rs`, and added `rust/tests/edit_symbols.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 163 passed, 0 failed (12 ignored requiring external LSPs; `edit_symbols` 3/3 with `SWAN_GOOSE_SERVE` unset, `serve` 32/32, `serve_repo` 30/30, `serve_forward` `is_forwarded_tool_matches_exact_six_tools`).
+- `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=bin/swan bin/swan-check edit`: 16/16 passed.
+- `fixtures/tiny-ts` `rename_symbol` latency (native Rust `bin/swan-rs`): plan `1.07 ms`, apply `8.36 ms`.

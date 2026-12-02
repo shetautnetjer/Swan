@@ -30,11 +30,7 @@ pub enum ForwardTarget {
 pub fn is_forwarded_tool(name: &str) -> bool {
     matches!(
         name,
-        "replace_symbol_body"
-            | "insert_after_symbol"
-            | "insert_before_symbol"
-            | "rename_symbol"
-            | "update_map"
+        "update_map"
             | "check_errors"
             | "run_tests"
             | "format_file"
@@ -625,7 +621,7 @@ if ignore_eof:
         // Forwarded call returns child's answer unchanged.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rename_symbol","arguments":{"name_path":"format","relative_path":"src/format.ts","new_name":"formatEntry"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_errors","arguments":{"relative_path":"src/format.ts","new_name":"formatEntry"}}}"#,
         )
         .await;
         let reply = recv_json(&mut reader).await;
@@ -633,14 +629,14 @@ if ignore_eof:
         assert_ne!(reply["result"]["isError"], true, "{reply}");
         let text = reply["result"]["content"][0]["text"].as_str().unwrap();
         let echoed: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(echoed["echo_tool"], "rename_symbol", "{echoed}");
+        assert_eq!(echoed["echo_tool"], "check_errors", "{echoed}");
         assert_eq!(echoed["echo_args"]["new_name"], "formatEntry", "{echoed}");
         assert_eq!(echoed["argv"], json!(["serve", db.to_str().unwrap()]), "{echoed}");
 
         // Forwarded error answer (isError: true) also comes back unchanged.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"replace_symbol_body","arguments":{"__tool_error":"conflict in file"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"run_tests","arguments":{"__tool_error":"conflict in file"}}}"#,
         )
         .await;
         let err_reply = recv_json(&mut reader).await;
@@ -654,7 +650,7 @@ if ignore_eof:
             .filter(|e| e["event"] == "recv" && e["msg"]["method"] == "tools/call")
             .filter_map(|e| e["msg"]["params"]["name"].as_str())
             .collect();
-        assert_eq!(calls, vec!["rename_symbol", "replace_symbol_body"]);
+        assert_eq!(calls, vec!["check_errors", "run_tests"]);
 
         drop(client_w);
         assert_eq!(task.await.unwrap(), 0);
@@ -698,7 +694,7 @@ if ignore_eof:
         // 2. First forwarded call spawns child with --maps <dir> and syncs repo_a via use_repo.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rename_symbol","arguments":{"name_path":"a","relative_path":"a.ts","new_name":"b"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_errors","arguments":{"relative_path":"a.ts"}}}"#,
         )
         .await;
         let r3 = recv_json(&mut reader).await;
@@ -769,7 +765,7 @@ if ignore_eof:
         let names: Vec<&str> = tool_calls.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            vec!["use_repo", "rename_symbol", "format_file", "use_repo", "edit_batch", "update_map"],
+            vec!["use_repo", "check_errors", "format_file", "use_repo", "edit_batch", "update_map"],
             "{tool_calls:?}"
         );
         assert_eq!(tool_calls[0].1["path"], repo_a.to_str().unwrap());
@@ -785,7 +781,7 @@ if ignore_eof:
     fn unset_swan_goose_serve_is_an_error() {
         let mut fwd = Forwarder::with_bin_override(ForwardTarget::MapsDir(Vec::new()), None);
         let mut cur = None;
-        let res = fwd.call("rename_symbol", &json!({}), b"", &mut cur);
+        let res = fwd.call("check_errors", &json!({}), b"", &mut cur);
         assert_eq!(res.is_error, Some(true), "{res:?}");
         let text = serde_json::to_value(&res).unwrap()["content"][0]["text"]
             .as_str()
@@ -840,7 +836,7 @@ if ignore_eof:
         // First forwarded call spawns child #1 and syncs repo_a.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rename_symbol","arguments":{"name_path":"a","relative_path":"a.ts","new_name":"b"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_errors","arguments":{"relative_path":"a.ts"}}}"#,
         )
         .await;
         let r3 = recv_json(&mut reader).await;
@@ -889,7 +885,7 @@ if ignore_eof:
             .collect();
         assert_eq!(
             calls,
-            vec!["use_repo", "rename_symbol", "format_file", "use_repo", "edit_batch"]
+            vec!["use_repo", "check_errors", "format_file", "use_repo", "edit_batch"]
         );
 
         drop(client_w);
@@ -1018,7 +1014,7 @@ if ignore_eof:
         // Forwarded call passes `repo` covering the same external map's root.
         let req = json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": "rename_symbol", "arguments": {"repo": repo.to_str().unwrap(), "name_path": "x", "relative_path": "a.ts", "new_name": "y"}}
+            "params": {"name": "check_errors", "arguments": {"repo": repo.to_str().unwrap(), "relative_path": "a.ts"}}
         });
         send_line(&mut client_w, &req.to_string()).await;
         let r2 = recv_json(&mut reader).await;
@@ -1051,19 +1047,15 @@ if ignore_eof:
             .filter(|e| e["event"] == "recv" && e["msg"]["method"] == "tools/call")
             .filter_map(|e| e["msg"]["params"]["name"].as_str())
             .collect();
-        assert_eq!(calls, vec!["rename_symbol", "format_file"]);
+        assert_eq!(calls, vec!["check_errors", "format_file"]);
 
         drop(client_w);
         assert_eq!(task.await.unwrap(), 0);
     }
 
     #[test]
-    fn is_forwarded_tool_matches_exact_ten_tools() {
+    fn is_forwarded_tool_matches_exact_six_tools() {
         let expected = [
-            "replace_symbol_body",
-            "insert_after_symbol",
-            "insert_before_symbol",
-            "rename_symbol",
             "update_map",
             "check_errors",
             "run_tests",
@@ -1080,6 +1072,10 @@ if ignore_eof:
             "what_broke",
             "repo_projects",
             "index_info",
+            "replace_symbol_body",
+            "insert_after_symbol",
+            "insert_before_symbol",
+            "rename_symbol",
             "no_such_tool",
         ] {
             assert!(!is_forwarded_tool(t), "{t} should not be forwarded");

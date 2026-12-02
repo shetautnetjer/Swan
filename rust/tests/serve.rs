@@ -485,7 +485,7 @@ fn unknown_tool_answers_unknown_tool() {
 fn forwarded_tool_without_swan_goose_serve_returns_error() {
     let mut srv_unset =
         Server::start_initialized_with_env_changes("forward-unset-env", &[], &["SWAN_GOOSE_SERVE"]);
-    let (is_error, text) = srv_unset.call_tool_raw("rename_symbol", json!({}));
+    let (is_error, text) = srv_unset.call_tool_raw("check_errors", json!({}));
     assert!(is_error, "expected MCP tool error when unset, got ok: {text}");
     assert!(text.contains("SWAN_GOOSE_SERVE"), "{text}");
     assert_eq!(srv_unset.close_and_wait(), 0);
