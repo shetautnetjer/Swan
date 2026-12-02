@@ -37,20 +37,20 @@ use crate::walk::Walk;
 // What a repo holds, found by walking it.
 #[derive(Default)]
 pub(crate) struct Langs {
-    ts: bool,
-    js: bool,
-    py: bool,
-    rs: bool,
-    java: bool,
-    c: bool,
-    cuda: bool,
-    kt: bool,       // Kotlin: tree-sitter only for now, no SCIP indexer runs
-    syn: bool,      // Go, shell, Make, Ruby or Lua: `swan syntax-index` maps them
-    other: Vec<u8>, // languages with no indexer here, only search and live errors: "lua glsl ..."
-    tsconfig: bool,
-    cargo: bool,
-    maven: bool,
-    gradle: bool,
+    pub(crate) ts: bool,
+    pub(crate) js: bool,
+    pub(crate) py: bool,
+    pub(crate) rs: bool,
+    pub(crate) java: bool,
+    pub(crate) c: bool,
+    pub(crate) cuda: bool,
+    pub(crate) kt: bool,       // Kotlin: tree-sitter only for now, no SCIP indexer runs
+    pub(crate) syn: bool,      // Go, shell, Make, Ruby or Lua: `swan syntax-index` maps them
+    pub(crate) other: Vec<u8>, // languages with no indexer here, only search and live errors: "lua glsl ..."
+    pub(crate) tsconfig: bool,
+    pub(crate) cargo: bool,
+    pub(crate) maven: bool,
+    pub(crate) gradle: bool,
     pub(crate) venv: Vec<u8>, // a virtualenv inside the repo, if any
 }
 
@@ -162,7 +162,7 @@ fn cuda_path(home: &[u8]) -> Vec<u8> {
 // A compile_commands.json for repos without one, outside the repo: every C,
 // C++ and CUDA source, with the repo root on the include path. CUDA is
 // compiled host-side by clang's CUDA mode against cuda_path.
-fn write_compdb(walk: &Walk, repo: &[u8], home: &[u8], path: &[u8]) {
+pub(crate) fn write_compdb(walk: &Walk, repo: &[u8], home: &[u8], path: &[u8]) {
     let cuda = cuda_path(home);
     let mut j: Vec<u8> = vec![b'['];
     let mut n = 0;
@@ -237,7 +237,7 @@ pub(crate) fn untrusted_note(skipped: &[u8], repo: &[u8]) -> Vec<u8> {
 }
 
 // A JDK for the indexers: $JAVA_HOME, else the one Swan fetched.
-fn java_home(home: &[u8]) -> Vec<u8> {
+pub(crate) fn java_home(home: &[u8]) -> Vec<u8> {
     let jh = sys::env(b"JAVA_HOME");
     if !jh.is_empty() {
         return jh;

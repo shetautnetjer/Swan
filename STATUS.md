@@ -3670,3 +3670,13 @@ Verified in `swan-test-v4` microVM:
 - `cargo test --release --manifest-path rust/Cargo.toml`: 166 passed, 0 failed (12 ignored requiring external LSPs; `edit_batch` 1/1 and `edit_symbols` 3/3 with `SWAN_GOOSE_SERVE` unset, `fill_template` 1/1, `serve_forward` `is_forwarded_tool_matches_exact_four_tools`).
 - `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check edit structural`: 47 passed, 0 failed (`edit` 16/16, `structural` 31/31 with zero Goose child).
 - `rewrite_pattern(apply:false)` (`return $X`): `fixtures/tiny-ts` `1.09 ms` (13 matches); sealed scratch `Agent-Reach` 3-trial median `10.23 ms` (`[9.86, 10.23, 11.89]`, 801 matches).
+
+## 2026-12-02T11:20Z: port `update_map`, `swan diagnostics`, and `swan check` / `check_errors` to Rust (`P1-11`)
+
+Ported `diagnostics_main` (`rust/src/diag.rs`), module runner (`ModCtx`, `mod_ctx`, `run_module`, `parse_github`, `module_langs`, `lang_of_path` in `rust/src/modules.rs`), compiler/linter parsers and `check_main` (`rust/src/checkers.rs`), and CLI `check` & `diagnostics` (`rust/src/main.rs`). Dispatched `update_map` (with pre-selection `clean` boolean & explicit-root guards, plus exact-root & recorded-map validation) and `check_errors` natively in `rust/src/serve.rs` (releasing `snap.commit()` before running), removed both from `rust/src/serve_forward.rs`, and added `rust/tests/checkers.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 100% pass (incl. `checkers` 3/3 and 6 parser unit tests with `SWAN_GOOSE_SERVE` unset).
+- `SWAN_TRUST_BUILD=1 SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check diag`: 8/8 checks passed, 0 failed.
+- `swan diagnostics` on 1,000 synthetic diagnostics: `10 ms` (`<= 200 ms`).
+- Limits: `tests/test_clean_reindex.py` and `tests/test_request_build_policy.py` disposable installation harnesses only stub `.tools/runtime/bin/bun` without copying `bin/swan-flatten` or `bin/eggshell`.

@@ -10,6 +10,7 @@
 
 mod broke;
 mod change;
+mod checkers;
 mod db;
 mod diag;
 mod edit;
@@ -270,7 +271,12 @@ fn main() {
     } else if cmd == b"cargo-projects" && n == 3 {
         write_stdout(&rustproj::cargo_projects_report(&abs_path(&a[2])));
     } else if cmd == b"check" && n == 4 {
-        not_carried(cmd, 6);
+        let mut report: Vec<u8> = Vec::new();
+        let ok = checkers::check_main(&a[2], &a[3], &mut report);
+        print(&report);
+        if !ok {
+            exit(1);
+        }
     } else if cmd == b"broke" && n >= 4 {
         exit(broke::broke_main(&a[2], &a[3..]));
     } else if cmd == b"lsp-index" && (n == 6 || (n == 8 && is(6, "--within"))) {
@@ -300,7 +306,9 @@ fn main() {
     } else if cmd == b"test" && n >= 5 {
         not_carried(cmd, 6);
     } else if cmd == b"diagnostics" && n == 4 {
-        not_carried(cmd, 6);
+        let mut report: Vec<u8> = Vec::new();
+        diag::diagnostics_main(&a[2], &a[3], &mut report);
+        print(&report);
     } else if cmd == b"serve" && n == 3 {
         exit(serve::serve_main(&a[2]));
     } else if cmd == b"serve" && (n == 2 || (n == 4 && is(2, "--maps"))) {
