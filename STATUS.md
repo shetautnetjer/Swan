@@ -3680,3 +3680,12 @@ Verified in `swan-test-v4` microVM:
 - `SWAN_TRUST_BUILD=1 SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check diag`: 8/8 checks passed, 0 failed.
 - `swan diagnostics` on 1,000 synthetic diagnostics: `10 ms` (`<= 200 ms`).
 - Limits: `tests/test_clean_reindex.py` and `tests/test_request_build_policy.py` disposable installation harnesses only stub `.tools/runtime/bin/bun` without copying `bin/swan-flatten` or `bin/eggshell`.
+
+## 2026-12-02T11:35Z: port `swan format` / `format_file` and `swan test` / `run_tests` to Rust (`P1-12`)
+
+Ported `format_main`, `affected_tests` (recursive call-graph + `is_impl = 1` override + Rust `mod tests` traversal), and `test_main` into `rust/src/modules.rs`. Wired CLI `format` and `test` in `rust/src/main.rs` (removing the last `not_carried` calls), dispatched `format_file` and `run_tests` natively in `rust/src/serve.rs` after `snap.commit()`, updated `rust/src/serve_forward.rs::is_forwarded_tool` to return `false` for all tools, and added `rust/tests/format_and_test.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 100% pass (incl. `format_and_test` across TypeScript/Python/Rust with `SWAN_GOOSE_SERVE` unset).
+- `SWAN_TRUST_BUILD=1 SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check lang`: 131 checks passed, 0 failed with zero Goose forwarding.
+- `affected_tests` SQL traversal on `fixtures/tiny-ts` (`summary`): `0.25 ms` (`<= 50 ms`).

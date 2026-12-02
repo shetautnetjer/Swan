@@ -248,9 +248,11 @@ impl SwanServer {
         let is_broke = name == "what_broke";
         let is_wings = serve_wings::is_wings_tool(name);
         let is_map_or_check = matches!(name, "update_map" | "check_errors");
+        let is_format_or_test = matches!(name, "format_file" | "run_tests");
         let is_live = (name == "find_implementations" || name == "get_diagnostics")
             && args.get("live").and_then(serde_json::Value::as_bool) == Some(true);
-        if !is_read && !is_edit && !is_broke && !is_wings && !is_map_or_check {
+        if !is_read && !is_edit && !is_broke && !is_wings && !is_map_or_check && !is_format_or_test
+        {
             return CallToolResult::error(vec![ContentBlock::text(format!(
                 "unknown tool: {name}"
             ))]);
@@ -393,6 +395,33 @@ impl SwanServer {
                 crate::pipeline::map_main(&root, &dir, &mut report, clean)
             } else {
                 crate::checkers::check_main(&root, &dir, &mut report)
+            };
+            let text = String::from_utf8_lossy(&report).into_owned();
+            return if ok {
+                CallToolResult::success(vec![ContentBlock::text(text)])
+            } else {
+                CallToolResult::error(vec![ContentBlock::text(text)])
+            };
+        }
+        if is_format_or_test {
+            let root = meta_value(&snap.db, b"root");
+            let dir = meta_value(&snap.db, b"source");
+            snap.commit();
+            if root.is_empty() || dir.is_empty() {
+                return CallToolResult::error(vec![ContentBlock::text(
+                    "the map does not record its repo; rebuild it with swan map",
+                )]);
+            }
+            let mut report = Vec::new();
+            let np = args.get("name_path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+            let rel = args.get("relative_path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+            let ok = if name == "format_file" {
+                crate::modules::format_main(&root, &dir, &[rel, b"\n"].concat(), &mut report)
+            } else {
+                let depth = args.get("depth").and_then(serde_json::Value::as_i64).unwrap_or(3).min(6);
+                let target = if !np.is_empty() { np } else { rel };
+                let rel_arg = if !np.is_empty() { rel } else { b"" };
+                crate::modules::test_main(&root, &dir, target, rel_arg, depth, &mut report)
             };
             let text = String::from_utf8_lossy(&report).into_owned();
             return if ok {
