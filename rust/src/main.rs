@@ -32,6 +32,7 @@ mod rustproj;
 mod scip;
 mod seal;
 mod serve;
+mod serve_edit;
 mod serve_forward;
 mod serve_live;
 mod serve_read;

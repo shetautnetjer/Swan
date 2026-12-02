@@ -3661,3 +3661,12 @@ Verified in `swan-test-v4` microVM:
 - `cargo test --release --manifest-path rust/Cargo.toml`: 163 passed, 0 failed (12 ignored requiring external LSPs; `edit_symbols` 3/3 with `SWAN_GOOSE_SERVE` unset, `serve` 32/32, `serve_repo` 30/30, `serve_forward` `is_forwarded_tool_matches_exact_six_tools`).
 - `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=bin/swan bin/swan-check edit`: 16/16 passed.
 - `fixtures/tiny-ts` `rename_symbol` latency (native Rust `bin/swan-rs`): plan `1.07 ms`, apply `8.36 ms`.
+
+## 2026-12-01T22:34Z: port `rewrite_pattern` and atomic `edit_batch` to Rust (`P1-10`)
+
+Ported `fill_template` (`rust/src/treesitter.rs`), `rewrite_pattern` (`rust/src/structural.rs`), `wings_report` (`rust/src/wings.rs`), and `edit_batch` (`rust/src/serve_edit.rs`, atomic SQLite `SAVEPOINT swan_batch` + disk rollback on failure), dispatched both tools natively in `rust/src/serve.rs`, removed them from `rust/src/serve_forward.rs` (only 4 forwarded tools remain: `update_map`, `check_errors`, `run_tests`, `format_file`), and added `rust/tests/edit_batch.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 166 passed, 0 failed (12 ignored requiring external LSPs; `edit_batch` 1/1 and `edit_symbols` 3/3 with `SWAN_GOOSE_SERVE` unset, `fill_template` 1/1, `serve_forward` `is_forwarded_tool_matches_exact_four_tools`).
+- `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check edit structural`: 47 passed, 0 failed (`edit` 16/16, `structural` 31/31 with zero Goose child).
+- `rewrite_pattern(apply:false)` (`return $X`): `fixtures/tiny-ts` `1.09 ms` (13 matches); sealed scratch `Agent-Reach` 3-trial median `10.23 ms` (`[9.86, 10.23, 11.89]`, 801 matches).

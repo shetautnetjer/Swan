@@ -303,6 +303,269 @@ pub fn wings_answer(root: &[u8], map_db: &[u8], cmd: &[u8], a: &[u8], b: &[u8], 
     true
 }
 
+fn wings_name(name_path: &[u8]) -> &[u8] {
+    let mut n = name_path;
+    while !n.is_empty() && n[n.len() - 1] == b'/' {
+        n = &n[..n.len() - 1];
+    }
+    let s = rfind(n, b"/");
+    if s >= 0 { &n[(s as usize) + 1..] } else { n }
+}
+
+pub fn wings_report(
+    db: &Db,
+    map_db: &[u8],
+    root: &[u8],
+    asks: &[u8],
+    planned: &[u8],
+    out: &mut Vec<u8>,
+) {
+    let mut why: Vec<u8> = Vec::new();
+    let unavailable = |out: &mut Vec<u8>, why: &[u8]| {
+        out.extend_from_slice(b"{\"available\":false,\"why\":");
+        json_string(out, why);
+        out.push(b'}');
+    };
+    if asks.is_empty() {
+        unavailable(
+            out,
+            b"no rename or replaced body in this batch: insertions and pattern rewrites change no existing definition's callers",
+        );
+        return;
+    }
+    let bin = wings_bin(&mut why);
+    if bin.is_empty() {
+        unavailable(out, &why);
+        return;
+    }
+    let mut since: Vec<u8> = Vec::new();
+    let g = wings_graph(&bin, map_db, root, &mut why, &mut since);
+    if g.is_empty() {
+        unavailable(out, &why);
+        return;
+    }
+
+    db.exec_or_die(
+        b"
+        DROP TABLE IF EXISTS temp.w_reach;
+        CREATE TEMP TABLE w_reach(path TEXT, edit INTEGER, defines INTEGER, calls INTEGER, imports INTEGER,
+                                  is_test INTEGER, community INTEGER, label TEXT);
+        DROP TABLE IF EXISTS temp.w_planned;
+        CREATE TEMP TABLE w_planned(path TEXT PRIMARY KEY);
+        ",
+    );
+    let pl = db.prepare_or_die(b"INSERT OR IGNORE INTO temp.w_planned VALUES (?1)");
+    for f in planned.split(|&c| c == b'\n') {
+        if !f.is_empty() {
+            pl.bind_text(1, f);
+            pl.step_done();
+            pl.reset();
+        }
+    }
+    drop(pl);
+
+    let ins = db.prepare_or_die(b"INSERT INTO temp.w_reach VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)");
+    let g_dir = {
+        let cut = rfind(&g, b"/");
+        if cut >= 0 { &g[..cut as usize] } else { b"." }
+    };
+    let mut per: Vec<u8> = Vec::new();
+
+    for rec in asks.split(|&c| c == 0x1e) {
+        let f = split(rec, 0x1f);
+        if f.len() < 3 {
+            continue;
+        }
+        let n_edit = parse_int(f[0]).unwrap_or(0);
+        let name = wings_name(f[1]);
+        let mut o: Vec<u8> = Vec::new();
+        let mut e: Vec<u8> = Vec::new();
+        let code = sealed_run(&[&bin, b"touches", &g, name, f[2]], root, g_dir, false, &[], 60000, &mut o, &mut e);
+        if !per.is_empty() {
+            per.push(b',');
+        }
+        per.extend_from_slice(b"{\"edit\":");
+        push_int(&mut per, n_edit);
+        per.extend_from_slice(b",\"name\":");
+        json_string(&mut per, name);
+        per.extend_from_slice(b",\"relative_path\":");
+        json_string(&mut per, f[2]);
+        let doc = if code == 0 { json::parse(&o) } else { None };
+        if code != 0 && find(&o, b"spread-wings index <repo>") >= 0 && find(&o, b"touches") < 0 {
+            per.extend_from_slice(
+                b",\"found\":false,\"why\":\"this spread-wings has no touches command; update it (spread-wings 2132a0f or later)\"}",
+            );
+        } else if doc.is_none() {
+            per.extend_from_slice(b",\"found\":false,\"why\":");
+            json_string(&mut per, trim(if !o.is_empty() { &o } else { &e }));
+            per.push(b'}');
+        } else if let Some(doc) = doc {
+            let r = doc.root();
+            let s = doc.member(r, b"summary");
+            let defs = doc.as_i64(doc.member(s, b"definitions")).unwrap_or(0);
+            let calls = doc.as_i64(doc.member(s, b"call_sites")).unwrap_or(0);
+            let guessed = doc.as_i64(doc.member(s, b"matched_by_name_only")).unwrap_or(0);
+            let mut labels: Vec<(i64, Vec<u8>)> = Vec::new();
+            if let Some(cs) = doc.member(r, b"communities") {
+                for c in doc.each(cs) {
+                    if let (Some(id), Some(lb)) = (
+                        doc.as_i64(doc.member(Some(c), b"id")),
+                        doc.as_string(doc.member(Some(c), b"label")),
+                    ) {
+                        labels.push((id, lb.to_vec()));
+                    }
+                }
+            }
+            let mut files = 0i64;
+            if let Some(fs_node) = doc.member(r, b"files") {
+                for it in doc.each(fs_node) {
+                    if let Some(p) = doc.as_string(doc.member(Some(it), b"path")) {
+                        files += 1;
+                        let mut df = 0i64;
+                        let mut cl = 0i64;
+                        let mut im = 0i64;
+                        if let Some(ws) = doc.member(Some(it), b"why") {
+                            for w in doc.each(ws) {
+                                if let Some(t) = doc.as_string(Some(w)) {
+                                    if t == b"defines it" {
+                                        df = 1;
+                                    } else if t == b"calls it" {
+                                        cl = 1;
+                                    } else if t == b"imports its file" {
+                                        im = 1;
+                                    }
+                                }
+                            }
+                        }
+                        let tst = doc.as_bool(doc.member(Some(it), b"is_test")).unwrap_or(false);
+                        let cm = doc.as_i64(doc.member(Some(it), b"community")).unwrap_or(0);
+                        let lab = labels
+                            .iter()
+                            .find(|(id, _)| *id == cm)
+                            .map(|(_, lb)| lb.as_slice())
+                            .unwrap_or(b"");
+                        ins.bind_text(1, p);
+                        ins.bind_int(2, n_edit);
+                        ins.bind_int(3, df);
+                        ins.bind_int(4, cl);
+                        ins.bind_int(5, im);
+                        ins.bind_int(6, if tst { 1 } else { 0 });
+                        ins.bind_int(7, cm);
+                        ins.bind_text(8, lab);
+                        ins.step_done();
+                        ins.reset();
+                    }
+                }
+            }
+            per.extend_from_slice(b",\"found\":true,\"definitions\":");
+            push_int(&mut per, defs);
+            per.extend_from_slice(b",\"files\":");
+            push_int(&mut per, files);
+            per.extend_from_slice(b",\"call_sites\":");
+            push_int(&mut per, calls);
+            per.extend_from_slice(b",\"matched_by_name_only\":");
+            push_int(&mut per, guessed);
+            if defs > 1 {
+                per.extend_from_slice(
+                    b",\"note\":\"Spread-Wings knows definitions by name and file: this counts every definition of that name in the file\"",
+                );
+            }
+            per.push(b'}');
+        }
+    }
+    drop(ins);
+
+    out.extend_from_slice(b"{\"available\":true,");
+    if !since.is_empty() {
+        out.extend_from_slice(b"\"files_changed\":");
+        out.extend_from_slice(&since);
+        out.push(b',');
+    }
+    out.extend_from_slice(b"\"per_edit\":[");
+    out.extend_from_slice(&per);
+    out.extend_from_slice(b"],\"reached_not_edited\":[");
+    let st = db.prepare_or_die(
+        b"
+        SELECT path, MAX(defines), MAX(calls), MAX(imports), MAX(is_test), GROUP_CONCAT(DISTINCT edit)
+        FROM temp.w_reach WHERE path NOT IN (SELECT path FROM temp.w_planned)
+        GROUP BY path ORDER BY MAX(is_test), path LIMIT 200
+        ",
+    );
+    let mut first = true;
+    while st.step_checked() {
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+        let p = st.col_text(0);
+        let eds = st.col_text(5);
+        out.extend_from_slice(b"{\"path\":");
+        json_string(out, &p);
+        out.extend_from_slice(b",\"why\":[");
+        let mut w = 0;
+        if st.col_int(1) > 0 {
+            out.extend_from_slice(b"\"defines it\"");
+            w += 1;
+        }
+        if st.col_int(2) > 0 {
+            if w > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(b"\"calls it\"");
+            w += 1;
+        }
+        if st.col_int(3) > 0 {
+            if w > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(b"\"imports its file\"");
+        }
+        out.extend_from_slice(b"],\"is_test\":");
+        out.extend_from_slice(if st.col_int(4) > 0 { b"true" } else { b"false" });
+        out.extend_from_slice(b",\"edits\":[");
+        out.extend_from_slice(&eds);
+        out.extend_from_slice(b"]}");
+    }
+    drop(st);
+
+    out.extend_from_slice(b"],\"tests\":[");
+    let ts = db.prepare_or_die(b"SELECT DISTINCT path FROM temp.w_reach WHERE is_test = 1 ORDER BY path");
+    first = true;
+    while ts.step_checked() {
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+        json_string(out, &ts.col_text(0));
+    }
+    drop(ts);
+
+    out.extend_from_slice(b"],\"groups\":[");
+    let gs = db.prepare_or_die(
+        b"
+        SELECT label, COUNT(DISTINCT path) FROM temp.w_reach GROUP BY community ORDER BY COUNT(DISTINCT path) DESC, label
+        ",
+    );
+    first = true;
+    while gs.step_checked() {
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+        out.extend_from_slice(b"{\"label\":");
+        json_string(out, &gs.col_text(0));
+        out.extend_from_slice(b",\"files\":");
+        push_int(out, gs.col_int(1));
+        out.push(b'}');
+    }
+    drop(gs);
+
+    out.extend_from_slice(
+        b"],\"evidence\":\"from Spread-Wings, by syntax: the files that define, call or import each renamed or rewritten symbol. Broader than Swan's sites and not compiler-checked; reached_not_edited are files to look at before applying, tests are the ones to run after.\"}",
+    );
+    db.exec_or_die(b"DROP TABLE temp.w_reach; DROP TABLE temp.w_planned;");
+}
+
 fn append_unchecked(out: &mut Vec<u8>, reason: &[u8]) {
     out.pop();
     out.extend_from_slice(b",\"possible_callers\":{\"checked\":false,\"why\":");

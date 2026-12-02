@@ -954,3 +954,59 @@ impl Matcher<'_> {
         false
     }
 }
+
+/// The rewrite template with each `$X` and `$$$X` replaced by what it captured
+/// in `captures` (`name 0x1f text 0x1e` entries). Unbound names stay literal.
+pub fn fill_template(template: &[u8], captures: &[u8], out: &mut Vec<u8>) {
+    let mut pairs: Vec<(&[u8], &[u8])> = Vec::new();
+    for one in captures.split(|&c| c == 0x1e) {
+        if let Some(sep) = one.iter().position(|&c| c == 0x1f) {
+            pairs.push((&one[..sep], &one[sep + 1..]));
+        }
+    }
+    let mut i = 0;
+    while i < template.len() {
+        let c = template[i];
+        if c != b'$' {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let mut d = 0;
+        while i + d < template.len() && template[i + d] == b'$' {
+            d += 1;
+        }
+        let mut e = i + d;
+        while e < template.len() && is_meta_char(template[e]) {
+            e += 1;
+        }
+        let mut done = false;
+        if (d == 1 || d == 3) && e > i + d {
+            let name = &template[i + d..e];
+            for &(k, v) in &pairs {
+                if k == name {
+                    out.extend_from_slice(v);
+                    done = true;
+                    break;
+                }
+            }
+        }
+        if !done {
+            out.extend_from_slice(&template[i..e]);
+        }
+        i = e;
+    }
+}
+
+#[cfg(test)]
+mod fill_template_tests {
+    use super::fill_template;
+
+    #[test]
+    fn substitutes_single_list_empty_and_keeps_unbound() {
+        let caps = b"X\x1ffoo\x1eARGS\x1f1, 2\x1eEMPTY\x1f\x1e";
+        let mut out = Vec::new();
+        fill_template(b"wrap($X, $$$ARGS, [$$$EMPTY], $UNBOUND)", caps, &mut out);
+        assert_eq!(String::from_utf8_lossy(&out), "wrap(foo, 1, 2, [], $UNBOUND)");
+    }
+}
