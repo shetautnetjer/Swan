@@ -16,6 +16,9 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parent.parent
+SERVE_BIN = Path(os.environ["SWAN_SERVE_BIN"]) if os.environ.get("SWAN_SERVE_BIN") else REPO / "bin" / "swan"
+if not SERVE_BIN.is_absolute():
+    SERVE_BIN = (REPO / SERVE_BIN).resolve()
 
 
 class ServeRestart(unittest.TestCase):
@@ -24,7 +27,7 @@ class ServeRestart(unittest.TestCase):
         for v in ("A", "B"):
             d = self.tmp / "versions" / v
             (d / "bin").mkdir(parents=True)
-            shutil.copy2(REPO / "bin" / "swan", d / "bin" / "swan")
+            shutil.copy2(SERVE_BIN, d / "bin" / "swan")
             for sub in ("tools", ".tools"):
                 os.symlink(REPO / sub, d / sub)
         os.symlink("versions/A", self.tmp / "current")
