@@ -59,7 +59,8 @@ class PackageTests(unittest.TestCase):
         self.write_receipt()
         self.licenses = self.base / "licenses"
         self.licenses.mkdir()
-        (self.licenses / "Goose-LICENSE").write_text("test compiled license\n")
+        (self.licenses / "LICENSE").write_text("test swan license\n")
+        (self.licenses / "NOTICE").write_text("test swan notice\n")
         self.output = self.base / "candidate artifacts"
 
     def git(self, *arguments):
@@ -78,7 +79,7 @@ class PackageTests(unittest.TestCase):
         """Export the isolated fixture using test defaults and explicitly requested overrides."""
         values = {"root": self.root, "binary": self.binary, "output": self.output,
                   "revision": self.revision, "receipt_path": self.receipt,
-                  "licenses": self.licenses, "required_licenses": ["Goose-LICENSE"],
+                  "licenses": self.licenses, "required_licenses": ["LICENSE", "NOTICE"],
                   "flatten": self.flatten, "wings": self.wings}
         values.update(overrides)
         return package.build_package(**values)
@@ -87,7 +88,7 @@ class PackageTests(unittest.TestCase):
         """Verify that inventory checksums modes and candidate provenance."""
         manifest = self.build()
         expected = {*package.RUNTIME_FILES, "scripts/verify-live-trust.py", "bin/swan", "bin/eggshell", "bin/swan-flatten", "bin/spread-wings",
-                    "BUILD-RECEIPT.json", "licenses/Goose-LICENSE",
+                    "BUILD-RECEIPT.json", "licenses/LICENSE", "licenses/NOTICE",
                     "skills/swan-code-check/SKILL.md", "skills/swan-code-check/fixture/sec.py"}
         with tarfile.open(self.output / package.ARCHIVE) as archive:
             self.assertEqual(set(archive.getnames()), expected | {package.MANIFEST})

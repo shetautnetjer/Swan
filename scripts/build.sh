@@ -1,26 +1,21 @@
 #!/usr/bin/env bash
-# Builds bin/swan: Goose compiles src/ to C, and the C compiler links it with
-# its native helpers and the goose-lsp library (src/swan.build). The library
-# (the lsp/ submodule) is Goose compiled to C on its own, only when it has
-# changed, so swan's own build never includes it. SQLite and tree-sitter are
-# Goose packages (goose-sqlite, goose-treesitter), built once and cached.
-# Build files stay under .tools/.
+# Builds bin/swan (Rust), bin/spread-wings (wings/ submodule), bin/swan-flatten,
+# bin/eggshell, and (when Goose is present) the dev test runner bin/swan-check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 GOOSE=${GOOSE:-.tools/goose/goose-v2026.3-linux-x64/goose}
 export GOOSE_HOME=${GOOSE_HOME:-$PWD/.tools/goose-home}
 mkdir -p bin build
-if [ ! -f build/golsp.c ] || [ -n "$(find -L lsp -newer build/golsp.c -print -quit)" ]; then
-    GOOSE="$GOOSE" lsp/scripts/build.sh build
-fi
-"$GOOSE" build src/swan.goose -o bin/swan "$@"
-# cargo from PATH, else rustup's default home (used by bin/spread-wings and bin/swan-flatten).
+# cargo from PATH, else rustup's default home (used by bin/swan, bin/spread-wings, and bin/swan-flatten).
 CARGO=$(command -v cargo || true)
 [ -n "$CARGO" ] || { [ -x "$HOME/.cargo/bin/cargo" ] && CARGO="$HOME/.cargo/bin/cargo"; }
-[ -n "$CARGO" ] || { echo "build.sh: cargo (Rust) is required for bin/spread-wings and bin/swan-flatten; install rustup" >&2; exit 1; }
+[ -n "$CARGO" ] || { echo "build.sh: cargo (Rust) is required for bin/swan, bin/spread-wings, and bin/swan-flatten; install rustup" >&2; exit 1; }
+rust_target=${SWAN_RUST_TARGET_DIR:-$PWD/build/rust}
+CARGO_TARGET_DIR="$rust_target" "$CARGO" build --release --locked --quiet --manifest-path rust/Cargo.toml
+install -m 755 "$rust_target/release/swan" bin/swan
 # Spread-Wings (the wings/ submodule, pinned to a commit): the broad map
 # beside Swan's exact one. Built from its Rust sources and installed beside
-# bin/swan, where Swan looks for it first (src/wings.goose).
+# bin/swan, where Swan looks for it first.
 if [ ! -f wings/Cargo.toml ]; then
     echo "build.sh: wings/ is empty; run: git submodule update --init wings" >&2; exit 1
 fi
@@ -29,8 +24,10 @@ if [ ! -f bin/spread-wings ] || [ -n "$(find -L wings/src wings/Cargo.toml wings
     CARGO_TARGET_DIR="$wings_target" "$CARGO" build --release --locked --quiet --manifest-path wings/Cargo.toml
     install -m 755 "$wings_target/release/spread-wings" bin/spread-wings
 fi
-# Swan's test runner (tests/check/), Goose like Swan: bin/swan-check [suite...]
-"$GOOSE" build tests/check/check.goose -o bin/swan-check
+# Swan's dev test runner (tests/check/): built only when Goose is present, never shipped.
+if [ -x "$GOOSE" ]; then
+    "$GOOSE" build tests/check/check.goose -o bin/swan-check
+fi
 # the egg-shell sealing runner sits beside the swan binary (swan_home/bin)
 install -m 755 eggshell/eggshell bin/eggshell
 # the SCIP flattener (native/swan-flatten, Rust) is required: Swan has no other.

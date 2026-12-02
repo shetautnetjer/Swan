@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 #   php   SolidLSP and PHPantom
 # Lua (game) is mapped through SolidLSP too, so it comes with it.
 want() { [ -z "${SWAN_LANGS:-}" ] || [[ ",$SWAN_LANGS," == *",$1,"* ]]; }
-want_solidlsp() { want go || { [ -z "$runtime_only" ] && { want game || want php; }; }; }
+want_solidlsp() { want go || want game || want php; }
 # SWAN_RUNTIME_ONLY=1 provisions only the SCIP map indexers for the chosen
 # languages into .tools/ (this is what `swan-up install` runs against an
 # installed prefix). It skips the Goose compiler, the live-error language
@@ -49,6 +49,26 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo "  bun:  curl -fsSL https://bun.sh/install | bash" >&2
   echo "  node: 22.22.2 or later from https://nodejs.org (Ubuntu's own package is older)" >&2
   exit 2
+fi
+# Tree-sitter C runtime and grammars (pinned commit from goose-treesitter),
+# fetched into .tools/treesitter/ for rust/build.rs without needing Goose.
+TREESITTER_COMMIT=59313e9da0b9f1cce8df83cabe53ed73fa92345c
+TREESITTER_SHORT=${TREESITTER_COMMIT:0:12}
+if [ -z "$runtime_only" ] && [ ! -f .tools/treesitter/treesitter.build ]; then
+  legacy_ts="${GOOSE_HOME:-$PWD/.tools/goose-home}/pkg/github.com/shetautnetjer/goose-treesitter/$TREESITTER_SHORT"
+  if [ -f "$legacy_ts/treesitter.build" ]; then
+    rm -rf .tools/treesitter.tmp
+    cp -a "$legacy_ts" .tools/treesitter.tmp
+    mv -T .tools/treesitter.tmp .tools/treesitter
+  else
+    rm -rf .tools/treesitter.tmp
+    mkdir -p .tools/treesitter.tmp
+    git -C .tools/treesitter.tmp init -q
+    git -C .tools/treesitter.tmp fetch -q --depth 1 https://github.com/shetautnetjer/goose-treesitter.git "$TREESITTER_COMMIT"
+    git -C .tools/treesitter.tmp checkout -q FETCH_HEAD
+    rm -rf .tools/treesitter.tmp/.git
+    mv -T .tools/treesitter.tmp .tools/treesitter
+  fi
 fi
 GOOSE_TAG=v2026.3
 GOOSE_SHA256=06ac30284338269d3996d457412bf4f2b47c1f9a5601de65b6317187fe78d5c9
@@ -257,7 +277,7 @@ fetch_zip() {   # dir url sha256 kind
 }
 [ -z "$runtime_only" ] && want c && fetch_zip clangd https://github.com/clangd/clangd/releases/download/23.1.0/clangd-linux-23.1.0.zip \
   e53b1a96196095faedb7642cf64964f7fb9ad4a0c1f00dd2c172a3d9dcbafdfd zip
-[ -z "$runtime_only" ] && want game && fetch_zip lua-ls https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-x64.tar.gz \
+want game && fetch_zip lua-ls https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-x64.tar.gz \
   93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947 tgz
 if [ -z "$runtime_only" ] && want game && [ ! -x .tools/shader-ls/bin/shader-language-server ]; then
   mkdir -p .tools/shader-ls/bin
@@ -272,10 +292,8 @@ fi
 [ -z "$runtime_only" ] && want game && { [ -d .tools/blender-stubs/bpy-stubs ] || uv pip install -q --target .tools/blender-stubs "fake-bpy-module-5.0==20260730"; }
 # PHP, through SolidLSP: PHPantom (MIT), one static binary that needs no PHP.
 # It maps PHP repos; tools/modules.json names it to SolidLSP (ls_path), so
-# SolidLSP downloads nothing. For a dev checkout only, as lua-language-server
-# is: the program that ships does not map through either yet, and an install
-# (SWAN_RUNTIME_ONLY) should not download what it cannot use.
-if [ -z "$runtime_only" ] && want php; then
+# SolidLSP downloads nothing.
+if want php; then
   case "$(uname -m)" in
     x86_64) fetch_zip phpantom https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz \
       f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7 tgz ;;

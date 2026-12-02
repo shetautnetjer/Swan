@@ -480,7 +480,7 @@ fn lang_what_broke_not_asked() {
     guard sh(argv(["bin/swan", "map", str(w, "/py"), str(w, "/py-map")]), "", o) else { return; }
     let c_gone = run(argv(["bin/swan", "broke", str(w, "/py-map"), "shapes/not_there.py"]), "", t, e);
     check("broke: a file the server cannot read is not asked, with the reason in words (exit 3)",
-          c_gone == 3 && find(t, "\"reason\":\"failed\"") >= 0 && find(t, "\"why\":\"cannot read the file\"") >= 0, str("exit ", c_gone, ": ", t, e));
+          c_gone == 3 && find(t, "\"reason\":\"failed\"") >= 0 && find(t, "\"why\":\"no such file:") >= 0, str("exit ", c_gone, ": ", t, e));
 }
 
 // A class attribute a subclass overrides is renamed as one family: the
@@ -687,7 +687,7 @@ fn lang_go_modules() {
     check("survey: it says the node project's dependencies are not installed",
           find(said, "node: dependencies are not installed in 1 of 1 projects (no node_modules)") >= 0, said);
     check("go modules: each is mapped from its own folder, and the Go file outside both is said not to be",
-          find(said, "go: 2 modules below the top of the repo, each mapped from its own folder; 1 go files outside every module are not mapped") >= 0 &&
+          find(said, "go: 2 modules below the top of the repo, each mapped from its own folder; 1 go files outside every module are left to the syntax index") >= 0 &&
           find(said, "lsp-index go svc:") >= 0 && find(said, "lsp-index go tools/gen:") >= 0, said);
     let db = str(w, "/map/swan.db");
     var t: u8[>..] = [];

@@ -51,6 +51,17 @@ tests/pieces_check.sh
 # The installer's, the packager's and the map-locking tests (Python, 2 s).
 py_out=$(python3 -m unittest discover -s tests -p 'test_*.py' 2>&1) || check_failed=1
 echo "$py_out" | tail -3
+if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
+    PATH="$HOME/.cargo/bin:$PATH"; export PATH
+fi
+mkdir -p build/rust/release/bin
+ln -sfn "$PWD/bin/eggshell" build/rust/release/bin/eggshell
+ln -sfn "$PWD/bin/spread-wings" build/rust/release/bin/spread-wings
+ln -sfn "$PWD/bin/swan-flatten" build/rust/release/bin/swan-flatten
+rm -rf build/rust/release/.tools build/rust/release/tools
+ln -s "$PWD/.tools" build/rust/release/.tools
+ln -s "$PWD/tools" build/rust/release/tools
+env -u SWAN_TRUST_BUILD CARGO_TARGET_DIR=$PWD/build/rust cargo test --release --manifest-path rust/Cargo.toml || check_failed=1
 bin/swan-check rust split agnostic diag kotlin game live trust edit lang structural pypatch || check_failed=1
 # The Goose suites ran to the end; fail now if any of their checks did.
 [ "$check_failed" -eq 0 ]
