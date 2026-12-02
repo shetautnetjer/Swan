@@ -27,8 +27,8 @@ pub enum ForwardTarget {
     MapsDir(Vec<u8>),
 }
 
-pub fn is_forwarded_tool(name: &str) -> bool {
-    matches!(name, "run_tests" | "format_file")
+pub fn is_forwarded_tool(_name: &str) -> bool {
+    false
 }
 
 pub struct Forward {
@@ -613,7 +613,7 @@ if ignore_eof:
         // Forwarded call returns child's answer unchanged.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"format_file","arguments":{"relative_path":"src/format.ts","new_name":"formatEntry"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.java","new_name":"formatEntry"}}}"#,
         )
         .await;
         let reply = recv_json(&mut reader).await;
@@ -621,14 +621,14 @@ if ignore_eof:
         assert_ne!(reply["result"]["isError"], true, "{reply}");
         let text = reply["result"]["content"][0]["text"].as_str().unwrap();
         let echoed: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(echoed["echo_tool"], "format_file", "{echoed}");
+        assert_eq!(echoed["echo_tool"], "get_diagnostics", "{echoed}");
         assert_eq!(echoed["echo_args"]["new_name"], "formatEntry", "{echoed}");
         assert_eq!(echoed["argv"], json!(["serve", db.to_str().unwrap()]), "{echoed}");
 
         // Forwarded error answer (isError: true) also comes back unchanged.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"run_tests","arguments":{"__tool_error":"conflict in file"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.kt","__tool_error":"conflict in file"}}}"#,
         )
         .await;
         let err_reply = recv_json(&mut reader).await;
@@ -642,7 +642,7 @@ if ignore_eof:
             .filter(|e| e["event"] == "recv" && e["msg"]["method"] == "tools/call")
             .filter_map(|e| e["msg"]["params"]["name"].as_str())
             .collect();
-        assert_eq!(calls, vec!["format_file", "run_tests"]);
+        assert_eq!(calls, vec!["get_diagnostics", "get_diagnostics"]);
 
         drop(client_w);
         assert_eq!(task.await.unwrap(), 0);
@@ -686,7 +686,7 @@ if ignore_eof:
         // 2. First forwarded call spawns child with --maps <dir> and syncs repo_a via use_repo.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run_tests","arguments":{"relative_path":"a.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.java"}}}"#,
         )
         .await;
         let r3 = recv_json(&mut reader).await;
@@ -701,13 +701,13 @@ if ignore_eof:
         // 3. Second forwarded call with same selection does not resend use_repo.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"format_file","arguments":{"relative_path":"a.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.kt"}}}"#,
         )
         .await;
         let r4 = recv_json(&mut reader).await;
         assert_ne!(r4["result"]["isError"], true, "{r4}");
 
-        // 4. Switch to repo_b on Rust, then forward run_tests: child receives use_repo for repo_b.
+        // 4. Switch to repo_b on Rust, then forward get_diagnostics(live:true, Java): child receives use_repo for repo_b.
         let use_b = json!({
             "jsonrpc": "2.0", "id": 5, "method": "tools/call",
             "params": {"name": "use_repo", "arguments": {"path": repo_b.to_str().unwrap()}}
@@ -718,7 +718,7 @@ if ignore_eof:
 
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"run_tests","arguments":{"relative_path":"b.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.cs"}}}"#,
         )
         .await;
         let r6 = recv_json(&mut reader).await;
@@ -727,7 +727,7 @@ if ignore_eof:
         // 5. Forwarded call carrying `repo` switches the child and updates Rust's selection.
         let upd_a = json!({
             "jsonrpc": "2.0", "id": 7, "method": "tools/call",
-            "params": {"name": "format_file", "arguments": {"repo": repo_a.to_str().unwrap(), "build": false}}
+            "params": {"name": "get_diagnostics", "arguments": {"live": true, "relative_path": "Main.java", "repo": repo_a.to_str().unwrap(), "build": false}}
         });
         send_line(&mut client_w, &upd_a.to_string()).await;
         let r7 = recv_json(&mut reader).await;
@@ -757,7 +757,7 @@ if ignore_eof:
         let names: Vec<&str> = tool_calls.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            vec!["use_repo", "run_tests", "format_file", "use_repo", "run_tests", "format_file"],
+            vec!["use_repo", "get_diagnostics", "get_diagnostics", "use_repo", "get_diagnostics", "get_diagnostics"],
             "{tool_calls:?}"
         );
         assert_eq!(tool_calls[0].1["path"], repo_a.to_str().unwrap());
@@ -828,7 +828,7 @@ if ignore_eof:
         // First forwarded call spawns child #1 and syncs repo_a.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run_tests","arguments":{"relative_path":"a.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.java"}}}"#,
         )
         .await;
         let r3 = recv_json(&mut reader).await;
@@ -838,7 +838,7 @@ if ignore_eof:
         // Child #1 crashes mid-call: Rust returns an MCP error and reaps child #1.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"format_file","arguments":{"__crash":true}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.kt","__crash":true}}}"#,
         )
         .await;
         let r4 = recv_json(&mut reader).await;
@@ -859,7 +859,7 @@ if ignore_eof:
         // Next forwarded call respawns child #2, re-syncs repo_a, and succeeds.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run_tests","arguments":{"relative_path":"a.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.cs"}}}"#,
         )
         .await;
         let r5 = recv_json(&mut reader).await;
@@ -877,7 +877,7 @@ if ignore_eof:
             .collect();
         assert_eq!(
             calls,
-            vec!["use_repo", "run_tests", "format_file", "use_repo", "run_tests"]
+            vec!["use_repo", "get_diagnostics", "get_diagnostics", "use_repo", "get_diagnostics"]
         );
 
         drop(client_w);
@@ -909,7 +909,7 @@ if ignore_eof:
 
             send_line(
                 &mut client_w,
-                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_tests","arguments":{}}}"#,
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.java"}}}"#,
             )
             .await;
             let reply = recv_json(&mut reader).await;
@@ -949,7 +949,7 @@ if ignore_eof:
 
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_tests","arguments":{"__jsonrpc_error":"child protocol error"}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.java","__jsonrpc_error":"child protocol error"}}}"#,
         )
         .await;
         let reply = recv_json(&mut reader).await;
@@ -965,7 +965,7 @@ if ignore_eof:
         // Server stays up and forwards the next call.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"format_file","arguments":{"relative_path":"a.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.kt"}}}"#,
         )
         .await;
         let reply2 = recv_json(&mut reader).await;
@@ -1006,7 +1006,7 @@ if ignore_eof:
         // Forwarded call passes `repo` covering the same external map's root.
         let req = json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": "run_tests", "arguments": {"repo": repo.to_str().unwrap(), "relative_path": "a.ts"}}
+            "params": {"name": "get_diagnostics", "arguments": {"live": true, "relative_path": "Main.java", "repo": repo.to_str().unwrap()}}
         });
         send_line(&mut client_w, &req.to_string()).await;
         let r2 = recv_json(&mut reader).await;
@@ -1016,7 +1016,7 @@ if ignore_eof:
         // (which would fail because the map is outside maps_root).
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"format_file","arguments":{"relative_path":"a.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_diagnostics","arguments":{"live":true,"relative_path":"Main.cs"}}}"#,
         )
         .await;
         let r3 = recv_json(&mut reader).await;
@@ -1039,24 +1039,22 @@ if ignore_eof:
             .filter(|e| e["event"] == "recv" && e["msg"]["method"] == "tools/call")
             .filter_map(|e| e["msg"]["params"]["name"].as_str())
             .collect();
-        assert_eq!(calls, vec!["run_tests", "format_file"]);
+        assert_eq!(calls, vec!["get_diagnostics", "get_diagnostics"]);
 
         drop(client_w);
         assert_eq!(task.await.unwrap(), 0);
     }
 
     #[test]
-    fn is_forwarded_tool_matches_exact_two_tools() {
-        let expected = ["run_tests", "format_file"];
-        for t in expected {
-            assert!(is_forwarded_tool(t), "{t} should be forwarded");
-        }
+    fn is_forwarded_tool_returns_false_for_all_tools() {
         for t in [
             "use_repo",
             "find_symbol",
             "what_broke",
             "update_map",
             "check_errors",
+            "run_tests",
+            "format_file",
             "repo_projects",
             "index_info",
             "replace_symbol_body",

@@ -10,11 +10,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::checkers::{put_row, relative_to};
+use crate::db::Db;
+use crate::fresh::Fresh;
+use crate::graph::{is_test_path, targets};
 use crate::pipeline::{build_trusted, child_env, detect, python_of, untrusted_note, Langs};
 use crate::run::swan_home;
 use crate::rustproj::rust_std_source;
 use crate::sys;
-use crate::util::{ends_with, find, json_string, parse_int, push_replaced};
+use crate::util::{die, ends_with, find, json_string, parse_int, push_int, push_replaced};
 use crate::walk::Walk;
 
 // A language's entry in tools/modules.json, as swan map reads it.
@@ -629,7 +632,6 @@ pub(crate) fn module_langs(l: &Langs) -> Vec<&'static str> {
     out
 }
 
-#[allow(dead_code)]
 pub(crate) fn lang_of_path(p: &[u8]) -> &'static str {
     if ends_with(p, b".py") || ends_with(p, b".pyi") {
         return "python";
@@ -696,6 +698,200 @@ pub(crate) fn lang_of_path(p: &[u8]) -> &'static str {
         return "typescript";
     }
     ""
+}
+
+fn abs_path(p: &[u8]) -> Vec<u8> {
+    match sys::realpath(p) {
+        Some(o) => o,
+        None => die(&[&b"swan: no such path: "[..], p].concat()),
+    }
+}
+
+pub fn format_main(repo_arg: &[u8], out_arg: &[u8], files: &[u8], report: &mut Vec<u8>) -> bool {
+    let repo = abs_path(repo_arg);
+    let out = abs_path(out_arg);
+    let home = swan_home();
+    let mut walk = Walk::default();
+    walk.load(&repo, &out);
+    let mut l = detect(&walk, &repo);
+    if !build_trusted(&repo) {
+        l.venv.clear(); // the repo's virtualenv is its own code
+    }
+    let c = mod_ctx(&repo, &out, &home, &l);
+    let base_env = child_env(&l, &[], b"");
+    let mut ok = true;
+    for lang in ["python", "typescript", "rust"] {
+        let mut mine = Vec::new();
+        for f in files.split(|&b| b == b'\n') {
+            if !f.is_empty() && lang_of_path(f) == lang {
+                mine.extend_from_slice(f);
+                mine.push(b'\n');
+            }
+        }
+        if !mine.is_empty() {
+            let (mut o, mut src, mut par) = (Vec::new(), Vec::new(), Vec::new());
+            let code = run_module(&home, lang, "format", &c, &base_env, &mine, &mut o, &mut src, &mut par);
+            if code == -100 {
+                report.extend_from_slice(
+                    format!("{lang}: no formatter in tools/modules.json applies\n").as_bytes(),
+                );
+            } else {
+                report.extend_from_slice(format!("{lang} format: exit {code}\n").as_bytes());
+                if code != 0 {
+                    ok = false;
+                    let tail = if o.len() > 600 { &o[o.len() - 600..] } else { &o[..] };
+                    report.extend_from_slice(tail);
+                    report.push(b'\n');
+                }
+            }
+        }
+    }
+    report.extend_from_slice(b"positions in reformatted files are stale until update_map");
+    ok
+}
+
+pub(crate) fn affected_tests(db: &Db, ids: &[u8], depth: i64) -> Vec<u8> {
+    let mut sql = Vec::new();
+    push_replaced(
+        &mut sql,
+        b"WITH RECURSIVE up(id, depth) AS (
+            SELECT id, 0 FROM symbols WHERE id IN (#IDS#)
+            UNION
+            -- an override is reached through calls to what it overrides
+            SELECT related_id, 0 FROM relationships WHERE symbol_id IN (#IDS#) AND is_impl = 1
+            UNION
+            SELECT o.enclosing_id, up.depth + 1 FROM up
+            JOIN occurrences o ON o.symbol_id = up.id AND o.is_def = 0 AND o.is_import = 0
+            WHERE up.depth < ?1 AND o.enclosing_id IS NOT NULL)
+        SELECT DISTINCT s.def_file, s.scip LIKE 'rust-analyzer %/tests/%' FROM up JOIN symbols s ON s.id = up.id
+        WHERE s.def_file IS NOT NULL",
+        b"#IDS#",
+        ids,
+    );
+    let st = db.prepare_or_die(&sql);
+    st.bind_int(1, depth);
+    let mut tests = Vec::new();
+    while st.step_checked() {
+        let f = st.col_text(0);
+        // Rust keeps unit tests in a `mod tests` inside the source file.
+        if is_test_path(&f) || st.col_int(1) == 1 {
+            tests.extend_from_slice(&f);
+            tests.push(b'\n');
+        }
+    }
+    tests
+}
+
+pub fn test_main(
+    repo_arg: &[u8],
+    out_arg: &[u8],
+    target: &[u8],
+    rel: &[u8],
+    depth: i64,
+    report: &mut Vec<u8>,
+) -> bool {
+    let repo = abs_path(repo_arg);
+    let out = abs_path(out_arg);
+    let home = swan_home();
+    let db_path = [&out[..], b"/swan.db"].concat();
+    let db = match Db::open_existing(&db_path) {
+        Ok(d) => d,
+        Err(e) => die(&[&b"swan: cannot open "[..], &db_path, b": ", &e].concat()),
+    };
+    let fr = Fresh::load(&db);
+    let mut ids = Vec::new();
+    let mut tests = Vec::new();
+    if sys::file_exists(&[&repo[..], b"/", target].concat()) {
+        if is_test_path(target) {
+            tests.extend_from_slice(target);
+            tests.push(b'\n');
+        }
+        let st = db.prepare_or_die(
+            b"SELECT id FROM symbols WHERE def_file = ?1 AND in_repo = 1 AND kind NOT IN ('parameter', 'module')",
+        );
+        st.bind_text(1, target);
+        while st.step_checked() {
+            if !ids.is_empty() {
+                ids.push(b',');
+            }
+            push_int(&mut ids, st.col_int(0));
+        }
+    } else {
+        let mut ignored = Vec::new();
+        let (t_ids, matched) = targets(&db, &fr, target, rel, &mut ignored);
+        if matched > 1 {
+            report.push(b'\'');
+            report.extend_from_slice(target);
+            report.extend_from_slice(format!("' matches {matched} symbols; pass relative_path").as_bytes());
+            drop(fr);
+            drop(db);
+            return false;
+        }
+        ids = t_ids;
+    }
+    if !ids.is_empty() {
+        tests.extend_from_slice(&affected_tests(&db, &ids, depth));
+    }
+    drop(fr);
+    drop(db);
+
+    let mut uniq = Vec::new();
+    for t in tests.split(|&b| b == b'\n') {
+        if !t.is_empty() {
+            let line = [t, b"\n"].concat();
+            if find(&uniq, &line) < 0 {
+                uniq.extend_from_slice(&line);
+            }
+        }
+    }
+    if uniq.is_empty() {
+        report.extend_from_slice(b"no test reaches ");
+        report.extend_from_slice(target);
+        report.extend_from_slice(format!(" (looked {depth} calls out)").as_bytes());
+        return true;
+    }
+    report.extend_from_slice(b"tests that reach ");
+    report.extend_from_slice(target);
+    report.extend_from_slice(b":\n");
+    report.extend_from_slice(&uniq);
+
+    let mut walk = Walk::default();
+    walk.load(&repo, &out);
+    let mut l = detect(&walk, &repo);
+    if !build_trusted(&repo) {
+        l.venv.clear(); // the repo's virtualenv is its own code
+    }
+    let c = mod_ctx(&repo, &out, &home, &l);
+    let base_env = child_env(&l, &[], b"");
+    let mut all_ok = true;
+    for lang in ["python", "typescript", "rust"] {
+        let mut mine = Vec::new();
+        for f in uniq.split(|&b| b == b'\n') {
+            if !f.is_empty() && lang_of_path(f) == lang {
+                mine.extend_from_slice(f);
+                mine.push(b'\n');
+            }
+        }
+        if !mine.is_empty() {
+            let (mut o, mut src, mut par) = (Vec::new(), Vec::new(), Vec::new());
+            let code = run_module(&home, lang, "test", &c, &base_env, &mine, &mut o, &mut src, &mut par);
+            if code == -100 {
+                report.extend_from_slice(
+                    format!("{lang}: no test runner in tools/modules.json applies\n").as_bytes(),
+                );
+                continue;
+            }
+            let status = if code == 0 { "passed" } else { "FAILED" };
+            report.extend_from_slice(format!("{lang} tests: {status} (exit {code})\n").as_bytes());
+            if code != 0 {
+                all_ok = false;
+            }
+            let tail = if o.len() > 1500 { &o[o.len() - 1500..] } else { &o[..] };
+            report.extend_from_slice(tail);
+            report.push(b'\n');
+        }
+    }
+    all_ok
 }
 
 #[cfg(test)]
