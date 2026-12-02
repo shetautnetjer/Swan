@@ -28,10 +28,7 @@ pub enum ForwardTarget {
 }
 
 pub fn is_forwarded_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "update_map" | "check_errors" | "run_tests" | "format_file"
-    )
+    matches!(name, "run_tests" | "format_file")
 }
 
 pub struct Forward {
@@ -616,7 +613,7 @@ if ignore_eof:
         // Forwarded call returns child's answer unchanged.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_errors","arguments":{"relative_path":"src/format.ts","new_name":"formatEntry"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"format_file","arguments":{"relative_path":"src/format.ts","new_name":"formatEntry"}}}"#,
         )
         .await;
         let reply = recv_json(&mut reader).await;
@@ -624,7 +621,7 @@ if ignore_eof:
         assert_ne!(reply["result"]["isError"], true, "{reply}");
         let text = reply["result"]["content"][0]["text"].as_str().unwrap();
         let echoed: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(echoed["echo_tool"], "check_errors", "{echoed}");
+        assert_eq!(echoed["echo_tool"], "format_file", "{echoed}");
         assert_eq!(echoed["echo_args"]["new_name"], "formatEntry", "{echoed}");
         assert_eq!(echoed["argv"], json!(["serve", db.to_str().unwrap()]), "{echoed}");
 
@@ -645,7 +642,7 @@ if ignore_eof:
             .filter(|e| e["event"] == "recv" && e["msg"]["method"] == "tools/call")
             .filter_map(|e| e["msg"]["params"]["name"].as_str())
             .collect();
-        assert_eq!(calls, vec!["check_errors", "run_tests"]);
+        assert_eq!(calls, vec!["format_file", "run_tests"]);
 
         drop(client_w);
         assert_eq!(task.await.unwrap(), 0);
@@ -689,7 +686,7 @@ if ignore_eof:
         // 2. First forwarded call spawns child with --maps <dir> and syncs repo_a via use_repo.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_errors","arguments":{"relative_path":"a.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run_tests","arguments":{"relative_path":"a.ts"}}}"#,
         )
         .await;
         let r3 = recv_json(&mut reader).await;
@@ -730,7 +727,7 @@ if ignore_eof:
         // 5. Forwarded call carrying `repo` switches the child and updates Rust's selection.
         let upd_a = json!({
             "jsonrpc": "2.0", "id": 7, "method": "tools/call",
-            "params": {"name": "update_map", "arguments": {"repo": repo_a.to_str().unwrap(), "build": false}}
+            "params": {"name": "format_file", "arguments": {"repo": repo_a.to_str().unwrap(), "build": false}}
         });
         send_line(&mut client_w, &upd_a.to_string()).await;
         let r7 = recv_json(&mut reader).await;
@@ -760,7 +757,7 @@ if ignore_eof:
         let names: Vec<&str> = tool_calls.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            vec!["use_repo", "check_errors", "format_file", "use_repo", "run_tests", "update_map"],
+            vec!["use_repo", "run_tests", "format_file", "use_repo", "run_tests", "format_file"],
             "{tool_calls:?}"
         );
         assert_eq!(tool_calls[0].1["path"], repo_a.to_str().unwrap());
@@ -831,7 +828,7 @@ if ignore_eof:
         // First forwarded call spawns child #1 and syncs repo_a.
         send_line(
             &mut client_w,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_errors","arguments":{"relative_path":"a.ts"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run_tests","arguments":{"relative_path":"a.ts"}}}"#,
         )
         .await;
         let r3 = recv_json(&mut reader).await;
@@ -880,7 +877,7 @@ if ignore_eof:
             .collect();
         assert_eq!(
             calls,
-            vec!["use_repo", "check_errors", "format_file", "use_repo", "run_tests"]
+            vec!["use_repo", "run_tests", "format_file", "use_repo", "run_tests"]
         );
 
         drop(client_w);
@@ -912,7 +909,7 @@ if ignore_eof:
 
             send_line(
                 &mut client_w,
-                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_errors","arguments":{}}}"#,
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_tests","arguments":{}}}"#,
             )
             .await;
             let reply = recv_json(&mut reader).await;
@@ -1009,7 +1006,7 @@ if ignore_eof:
         // Forwarded call passes `repo` covering the same external map's root.
         let req = json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": "check_errors", "arguments": {"repo": repo.to_str().unwrap(), "relative_path": "a.ts"}}
+            "params": {"name": "run_tests", "arguments": {"repo": repo.to_str().unwrap(), "relative_path": "a.ts"}}
         });
         send_line(&mut client_w, &req.to_string()).await;
         let r2 = recv_json(&mut reader).await;
@@ -1042,20 +1039,15 @@ if ignore_eof:
             .filter(|e| e["event"] == "recv" && e["msg"]["method"] == "tools/call")
             .filter_map(|e| e["msg"]["params"]["name"].as_str())
             .collect();
-        assert_eq!(calls, vec!["check_errors", "format_file"]);
+        assert_eq!(calls, vec!["run_tests", "format_file"]);
 
         drop(client_w);
         assert_eq!(task.await.unwrap(), 0);
     }
 
     #[test]
-    fn is_forwarded_tool_matches_exact_four_tools() {
-        let expected = [
-            "update_map",
-            "check_errors",
-            "run_tests",
-            "format_file",
-        ];
+    fn is_forwarded_tool_matches_exact_two_tools() {
+        let expected = ["run_tests", "format_file"];
         for t in expected {
             assert!(is_forwarded_tool(t), "{t} should be forwarded");
         }
@@ -1063,6 +1055,8 @@ if ignore_eof:
             "use_repo",
             "find_symbol",
             "what_broke",
+            "update_map",
+            "check_errors",
             "repo_projects",
             "index_info",
             "replace_symbol_body",

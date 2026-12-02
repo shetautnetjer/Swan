@@ -9,11 +9,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::pipeline::{build_trusted, child_env, detect, python_of, untrusted_note};
+use crate::checkers::{put_row, relative_to};
+use crate::pipeline::{build_trusted, child_env, detect, python_of, untrusted_note, Langs};
 use crate::run::swan_home;
 use crate::rustproj::rust_std_source;
 use crate::sys;
-use crate::util::{ends_with, find, json_string, push_replaced};
+use crate::util::{ends_with, find, json_string, parse_int, push_replaced};
 use crate::walk::Walk;
 
 // A language's entry in tools/modules.json, as swan map reads it.
@@ -365,6 +366,336 @@ fn goose_entry_files(walk: &Walk, repo: &[u8]) -> Vec<u8> {
     });
     out.push(b']');
     out
+}
+
+/// Placeholders expanded in `tools/modules.json` commands and environments.
+pub(crate) struct ModCtx {
+    pub repo: Vec<u8>,
+    pub out: Vec<u8>,
+    pub home: Vec<u8>,
+    pub python: Vec<u8>,
+    pub compdb: Vec<u8>,
+    pub trusted: bool,
+}
+
+pub(crate) fn mod_ctx(repo: &[u8], out: &[u8], home: &[u8], l: &Langs) -> ModCtx {
+    let compdb = if sys::file_exists(&[repo, b"/compile_commands.json"].concat()) {
+        repo.to_vec()
+    } else if sys::file_exists(&[repo, b"/build/compile_commands.json"].concat()) {
+        [repo, b"/build"].concat()
+    } else {
+        out.to_vec()
+    };
+    ModCtx {
+        repo: repo.to_vec(),
+        out: out.to_vec(),
+        home: home.to_vec(),
+        python: python_of(l),
+        compdb,
+        trusted: build_trusted(repo),
+    }
+}
+
+fn expand_ctx(s: &str, c: &ModCtx) -> Vec<u8> {
+    let mut text = at_home(s, &c.home);
+    put(&mut text, b"{repo}", || c.repo.clone());
+    put(&mut text, b"{out}", || c.out.clone());
+    put(&mut text, b"{compdb}", || c.compdb.clone());
+    put(&mut text, b"{python}", || c.python.clone());
+    text
+}
+
+fn build_cmd(
+    cand: &Value,
+    c: &ModCtx,
+    items: &[u8],
+    argv: &mut Vec<Vec<u8>>,
+    env_out: &mut Vec<Vec<u8>>,
+) -> bool {
+    let Some(cmd) = cand.get("cmd").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut ok = true;
+    for part in cmd {
+        let Some(s) = part.as_str() else { continue };
+        if s == "{files}" || s == "{tests}" {
+            let mut any = false;
+            for it in items.split(|&b| b == b'\n') {
+                if !it.is_empty() {
+                    argv.push(it.to_vec());
+                    any = true;
+                }
+            }
+            if !any {
+                ok = false;
+            }
+        } else {
+            argv.push(expand_ctx(s, c));
+        }
+    }
+    if let Some(env_list) = cand.get("env").and_then(Value::as_array) {
+        for kv in env_list {
+            if let Some(s) = kv.as_str() {
+                env_out.push(expand_ctx(s, c));
+            }
+        }
+    }
+    ok
+}
+
+fn cand_applies(cand: &Value, c: &ModCtx, env_base: &[Vec<u8>]) -> bool {
+    let runs_repo = cand
+        .get("runs_repo_code")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut ok = !runs_repo || c.trusted;
+    if let Some(files) = cand.get("when_file").and_then(Value::as_array) {
+        let found = files.iter().any(|f| {
+            f.as_str()
+                .is_some_and(|s| sys::file_exists(&[&c.repo[..], b"/", s.as_bytes()].concat()))
+        });
+        if !found {
+            ok = false;
+        }
+    }
+    if ok {
+        if let Some(probe) = cand.get("when_cmd").and_then(Value::as_array) {
+            let argv_owned: Vec<Vec<u8>> = probe
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| expand_ctx(s, c))
+                .collect();
+            let argv: Vec<&[u8]> = argv_owned.iter().map(|a| a.as_slice()).collect();
+            let env: Vec<&[u8]> = env_base.iter().map(|e| e.as_slice()).collect();
+            let (mut o, mut e) = (Vec::new(), Vec::new());
+            if sys::run(&argv, &c.repo, &env, 60000, &mut o, &mut e) != 0 {
+                ok = false;
+            }
+        }
+    }
+    ok
+}
+
+/// Runs the first applicable candidate of `kind` for `lang` from `tools/modules.json`.
+/// Returns its exit code, or -100 when no candidate applies.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_module(
+    home: &[u8],
+    lang: &str,
+    kind: &str,
+    c: &ModCtx,
+    env_base: &[Vec<u8>],
+    items: &[u8],
+    output: &mut Vec<u8>,
+    source: &mut Vec<u8>,
+    parser: &mut Vec<u8>,
+) -> i32 {
+    let mods = match read_modules(home) {
+        Ok(m) => m,
+        Err(e) => {
+            output.extend_from_slice(&e);
+            return -100;
+        }
+    };
+    let Some(list) = mods
+        .get(lang)
+        .and_then(|v| v.get(kind))
+        .and_then(Value::as_array)
+    else {
+        return -100;
+    };
+    let mut code = -100;
+    for cand in list {
+        if !cand_applies(cand, c, env_base) {
+            continue;
+        }
+        let mut argv_owned = Vec::new();
+        let mut extra = Vec::new();
+        if !build_cmd(cand, c, items, &mut argv_owned, &mut extra) {
+            continue;
+        }
+        if let Some(src) = cand.get("source").and_then(Value::as_str) {
+            source.extend_from_slice(src.as_bytes());
+        }
+        if let Some(ps) = cand.get("parser").and_then(Value::as_str) {
+            parser.extend_from_slice(ps.as_bytes());
+        }
+        let mut env_owned: Vec<Vec<u8>> = env_base.to_vec();
+        env_owned.extend(extra);
+        let argv: Vec<&[u8]> = argv_owned.iter().map(|a| a.as_slice()).collect();
+        let env: Vec<&[u8]> = env_owned.iter().map(|e| e.as_slice()).collect();
+        let mut err = Vec::new();
+        let t0 = std::time::Instant::now();
+        code = sys::run(&argv, &c.repo, &env, 3600000, output, &mut err);
+        output.extend_from_slice(&err);
+        let ms = (t0.elapsed().as_secs_f64() * 1000.0) as i64;
+        let src_note = if source.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", String::from_utf8_lossy(source))
+        };
+        sys::write_stderr(
+            format!("{lang} {kind}{src_note}: exit {code} after {ms} ms\n").as_bytes(),
+        );
+        break;
+    }
+    code
+}
+
+/// GitHub Actions annotations, which ruff and biome both write:
+/// `::error title=…,file=…,line=…,col=…,endLine=…,endColumn=…::message`
+pub(crate) fn parse_github(
+    text: &[u8],
+    repo: &[u8],
+    source: &[u8],
+    rows: &mut Vec<u8>,
+) -> i64 {
+    let mut n = 0;
+    for line in text.split(|&c| c == b'\n') {
+        if !line.starts_with(b"::") {
+            continue;
+        }
+        let sp = find(line, b" ");
+        let end_rel = find(&line[2..], b"::");
+        if sp <= 2 || end_rel <= sp {
+            continue;
+        }
+        let end = end_rel as usize + 2;
+        let sev = &line[2..sp as usize];
+        let props = &line[sp as usize + 1..end];
+        let msg = &line[end + 2..];
+        let mut file: &[u8] = b"";
+        let mut ln: i64 = 1;
+        let mut cn: i64 = 1;
+        let mut title: &[u8] = b"";
+        for kv in props.split(|&c| c == b',') {
+            let eq = find(kv, b"=");
+            if eq > 0 {
+                let k = &kv[..eq as usize];
+                let v = &kv[eq as usize + 1..];
+                if k == b"file" {
+                    file = v;
+                } else if k == b"line" {
+                    if let Some(x) = parse_int(v) {
+                        ln = x;
+                    }
+                } else if k == b"col" {
+                    if let Some(x) = parse_int(v) {
+                        cn = x;
+                    }
+                } else if k == b"title" {
+                    title = v;
+                }
+            }
+        }
+        if file.is_empty() {
+            continue;
+        }
+        let sev_out: &[u8] = if sev == b"error" {
+            b"error"
+        } else if sev == b"warning" {
+            b"warning"
+        } else {
+            b"info"
+        };
+        put_row(
+            rows,
+            relative_to(repo, file),
+            ln - 1,
+            cn - 1,
+            ln - 1,
+            cn - 1,
+            sev_out,
+            source,
+            title,
+            msg,
+        );
+        n += 1;
+    }
+    n
+}
+
+pub(crate) fn module_langs(l: &Langs) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if l.py {
+        out.push("python");
+    }
+    if l.ts || l.js {
+        out.push("typescript");
+    }
+    if l.cargo {
+        out.push("rust");
+    }
+    out
+}
+
+#[allow(dead_code)]
+pub(crate) fn lang_of_path(p: &[u8]) -> &'static str {
+    if ends_with(p, b".py") || ends_with(p, b".pyi") {
+        return "python";
+    }
+    if ends_with(p, b".rs") {
+        return "rust";
+    }
+    if ends_with(p, b".kt") || ends_with(p, b".kts") {
+        return "kotlin";
+    }
+    if ends_with(p, b".java") {
+        return "java";
+    }
+    if ends_with(p, b".goose") {
+        return "goose";
+    }
+    if ends_with(p, b".go") {
+        return "go";
+    }
+    if ends_with(p, b".c")
+        || ends_with(p, b".cc")
+        || ends_with(p, b".cpp")
+        || ends_with(p, b".cxx")
+        || ends_with(p, b".h")
+        || ends_with(p, b".hpp")
+        || ends_with(p, b".hh")
+        || ends_with(p, b".hxx")
+        || ends_with(p, b".cu")
+        || ends_with(p, b".cuh")
+    {
+        return "cpp";
+    }
+    if ends_with(p, b".cs") {
+        return "csharp";
+    }
+    if ends_with(p, b".lua") {
+        return "lua";
+    }
+    if ends_with(p, b".glsl")
+        || ends_with(p, b".vert")
+        || ends_with(p, b".frag")
+        || ends_with(p, b".comp")
+        || ends_with(p, b".geom")
+        || ends_with(p, b".tesc")
+        || ends_with(p, b".tese")
+    {
+        return "glsl";
+    }
+    if ends_with(p, b".hlsl") || ends_with(p, b".hlsli") || ends_with(p, b".fx") {
+        return "hlsl";
+    }
+    if ends_with(p, b".wgsl") {
+        return "wgsl";
+    }
+    if ends_with(p, b".ts")
+        || ends_with(p, b".tsx")
+        || ends_with(p, b".mts")
+        || ends_with(p, b".cts")
+        || ends_with(p, b".js")
+        || ends_with(p, b".jsx")
+        || ends_with(p, b".mjs")
+        || ends_with(p, b".cjs")
+    {
+        return "typescript";
+    }
+    ""
 }
 
 #[cfg(test)]

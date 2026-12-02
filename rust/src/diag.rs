@@ -6,15 +6,103 @@
 // JetBrains' Problems view makes of call hierarchy: after changing a
 // function, the errors that matter are in it and in what calls it.
 //
-// Carried over from src/diag.goose: the question only (`swan query ... diag`
-// and `diagfile`). Loading diagnostics (`swan diagnostics`) is stage 6.
+// Carried over from src/diag.goose: `swan diagnostics` and `swan query ... diag` / `diagfile`.
+
+use std::time::Instant;
 
 use crate::db::Db;
 use crate::fresh::Fresh;
 use crate::graph::{refuse_ambiguous, targets};
+use crate::index::field_int;
 use crate::query::{meta_value, source_path};
 use crate::sys;
-use crate::util::{die, json_string, parse_int, push_int, push_replaced};
+use crate::util::{die, json_string, parse_int, push_int, push_replaced, split};
+
+const DIAG_TABLE: &[u8] = b"
+    CREATE TABLE IF NOT EXISTS diagnostics (
+        file TEXT NOT NULL,
+        line INTEGER NOT NULL,
+        col INTEGER NOT NULL,
+        end_line INTEGER NOT NULL,
+        end_col INTEGER NOT NULL,
+        severity TEXT NOT NULL,
+        source TEXT NOT NULL,
+        code TEXT NOT NULL,
+        message TEXT NOT NULL,
+        symbol_id INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS diagnostics_symbol ON diagnostics (symbol_id);
+    CREATE INDEX IF NOT EXISTS diagnostics_file ON diagnostics (file, line);
+";
+
+// `swan diagnostics <dir> <db>`: replaces the map's diagnostics with
+// <dir>/diagnostics.tsv.
+pub fn diagnostics_main(dir: &[u8], db_path: &[u8], report: &mut Vec<u8>) {
+    let t0 = Instant::now();
+    let mut text = Vec::new();
+    let path = [dir, b"/diagnostics.tsv"].concat();
+    if !sys::read_file(&path, &mut text) {
+        die(&[&b"cannot read "[..], &path].concat());
+    }
+    let db = match Db::open_existing(db_path) {
+        Ok(d) => d,
+        Err(e) => die(&[&b"swan: cannot open "[..], db_path, b": ", &e].concat()),
+    };
+    db.exec_or_die(DIAG_TABLE);
+    db.exec_or_die(b"BEGIN; DELETE FROM diagnostics;");
+    let ins = db.prepare_or_die(
+        b"INSERT INTO diagnostics VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+            -- the innermost symbol around the line, else the file's own module
+            COALESCE(
+                (SELECT id FROM symbols
+                 WHERE def_file = ?1 AND body_start <= ?2 AND body_end >= ?2
+                   AND kind NOT IN ('module', 'parameter', 'namespace')
+                 ORDER BY body_end - body_start LIMIT 1),
+                (SELECT id FROM symbols WHERE def_file = ?1 AND kind = 'module' LIMIT 1)))",
+    );
+    let mut n: i64 = 0;
+    let mut errors: i64 = 0;
+    for line in text.split(|&c| c == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let f = split(line, b'\t');
+        if f.len() < 9 {
+            continue;
+        }
+        ins.bind_text(1, f[0]);
+        ins.bind_int(2, field_int(f[1]));
+        ins.bind_int(3, field_int(f[2]));
+        ins.bind_int(4, field_int(f[3]));
+        ins.bind_int(5, field_int(f[4]));
+        ins.bind_text(6, f[5]);
+        ins.bind_text(7, f[6]);
+        ins.bind_text(8, f[7]);
+        ins.bind_text(9, f[8]);
+        ins.step_done();
+        n += 1;
+        if f[5] == b"error" {
+            errors += 1;
+        }
+    }
+    drop(ins);
+    let m = db.prepare_or_die(b"INSERT OR REPLACE INTO meta VALUES ('diagnostics_time', ?1)");
+    m.bind_text(1, sys::mtime_ns(&path).to_string().as_bytes());
+    m.step_done();
+    drop(m);
+    db.exec_or_die(b"COMMIT;");
+    drop(db);
+    let ms = (t0.elapsed().as_secs_f64() * 1000.0) as i64;
+    report.extend_from_slice(b"swan diagnostics: ");
+    push_int(report, n);
+    report.extend_from_slice(b" loaded (");
+    push_int(report, errors);
+    report.extend_from_slice(b" errors) into ");
+    report.extend_from_slice(db_path);
+    report.extend_from_slice(b" in ");
+    push_int(report, ms);
+    report.extend_from_slice(b" ms");
+}
 
 // Diagnostics for a symbol (and, with depth > 0, the symbols that use it, up
 // to depth steps out), or for a file or directory, or a summary of the whole
