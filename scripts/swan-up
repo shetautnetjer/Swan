@@ -66,11 +66,10 @@ cmd_pack() {
     git -C "$repo" worktree add --detach "$src" "$rev" >/dev/null
   fi
   ( cd "$src"
-    # The pinned parts: goose-lsp (compiled in) and Spread-Wings (its own
-    # program, shipped beside swan). From the checkout's own copies when it
-    # has them, so a pack needs no network.
+    # The pinned parts: Spread-Wings (its own program, shipped beside swan).
+    # From the checkout's own copy when it has it, so a pack needs no network.
     local sub
-    for sub in lsp wings; do
+    for sub in wings; do
       if [ -d "$repo/$sub/.git" ] || [ -f "$repo/$sub/.git" ]; then
         git -c protocol.file.allow=always -c "submodule.$sub.url=$repo/$sub" submodule update --init "$sub" >/dev/null
       else
@@ -116,7 +115,6 @@ PY
   local lic="$work/licenses"; rm -rf "$lic"; mkdir -p "$lic"
   cp "$src/LICENSE" "$lic/LICENSE"
   cp "$src/NOTICE" "$lic/NOTICE"
-  [ -f "$src/lsp/LICENSE" ] && cp "$src/lsp/LICENSE" "$lic/goose-lsp-LICENSE"
   cp "$src/wings/LICENSE" "$lic/spread-wings-LICENSE"
   local ts_dir=""
   if [ -d "$src/.tools/treesitter" ]; then
