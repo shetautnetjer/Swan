@@ -213,6 +213,7 @@ impl Places<'_> {
         put(&mut text, b"{compdb}", || self.compdb.clone());
         put(&mut text, b"{python}", || self.python.clone());
         put(&mut text, b"{goose_entry_files}", || goose_entry_files(self.walk, &self.repo));
+        put(&mut text, b"{java_source_paths}", || java_source_paths(self.walk, &self.repo));
         put(&mut text, b"{rust_std_source}", || {
             let at = rust_std_source(&self.repo);
             let mut src = Vec::new();
@@ -365,6 +366,75 @@ fn goose_entry_files(walk: &Walk, repo: &[u8]) -> Vec<u8> {
     });
     out.push(b']');
     out
+}
+
+// The repo's Java source folders as a JSON array of repo-relative paths, for
+// a language server that opens the repo as plain folders (no build import):
+// each .java file's folder with its package's own folders taken off the end
+// (src/main/java/shapes/Shape.java in package shapes gives src/main/java).
+// A file whose path does not end in its package is left out; one with no
+// package line gives its own folder. At most 64 folders.
+fn java_source_paths(walk: &Walk, repo: &[u8]) -> Vec<u8> {
+    let mut roots: Vec<Vec<u8>> = Vec::new();
+    walk.each_file(repo, |full, name| {
+        if roots.len() >= 64 || !ends_with(name, b".java") || full.len() <= repo.len() + 1 {
+            return;
+        }
+        let mut text = Vec::new();
+        if !sys::read_file(full, &mut text) {
+            return;
+        }
+        let rel = &full[repo.len() + 1..];
+        let dir = match rel.iter().rposition(|&b| b == b'/') {
+            Some(slash) => &rel[..slash],
+            None => b".",
+        };
+        let head = &text[..text.len().min(8192)];
+        let mut pkg: Vec<u8> = Vec::new();
+        for line in head.split(|&b| b == b'\n') {
+            let t = trim_ascii(line);
+            if pkg.is_empty() && t.starts_with(b"package ") {
+                if let Some(semi) = t.iter().position(|&b| b == b';') {
+                    if semi > 8 {
+                        for &ch in trim_ascii(&t[8..semi]) {
+                            pkg.push(if ch == b'.' { b'/' } else { ch });
+                        }
+                    }
+                }
+            }
+        }
+        let root: Vec<u8> = if pkg.is_empty() {
+            dir.to_vec()
+        } else if dir == pkg.as_slice() {
+            b".".to_vec()
+        } else if dir.len() > pkg.len() && dir[dir.len() - pkg.len() - 1] == b'/' && dir.ends_with(&pkg) {
+            dir[..dir.len() - pkg.len() - 1].to_vec()
+        } else {
+            Vec::new()
+        };
+        if !root.is_empty() && !roots.contains(&root) {
+            roots.push(root);
+        }
+    });
+    let mut out = vec![b'['];
+    for (i, r) in roots.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        json_string(&mut out, r);
+    }
+    out.push(b']');
+    out
+}
+
+fn trim_ascii(mut b: &[u8]) -> &[u8] {
+    while let Some((&first, rest)) = b.split_first() {
+        if first.is_ascii_whitespace() { b = rest; } else { break; }
+    }
+    while let Some((&last, rest)) = b.split_last() {
+        if last.is_ascii_whitespace() { b = rest; } else { break; }
+    }
+    b
 }
 
 #[cfg(test)]
