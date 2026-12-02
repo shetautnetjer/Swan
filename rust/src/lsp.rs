@@ -70,6 +70,19 @@ pub struct Heard {
     /// And what it last said of its health ("ok", "warning", "error") and
     /// why.
     pub status: Option<Status>,
+    /// An IntelliJ server (sent an intellij/ notification): it imports its
+    /// workspace first.
+    pub ij_server: bool,
+    /// ... and has said, at least once, that the import is finished.
+    pub ij_ready: bool,
+    /// The IntelliJ server is importing the build and has not finished.
+    pub importing: bool,
+    /// Its import log said the import ended; progress may still run.
+    pub import_logged: bool,
+    /// Why the last build import failed, if it did.
+    pub import_failed: Option<String>,
+    /// When this LSP session started.
+    pub started_at: Instant,
     /// When the server last sent anything.
     pub last_heard: Instant,
 }
@@ -90,11 +103,29 @@ pub struct Published {
 
 impl Heard {
     fn new() -> Heard {
-        Heard { published: HashMap::new(), publishes: 0, working: HashMap::new(), ended: HashMap::new(), quiescent: None, status: None, last_heard: Instant::now() }
+        let now = Instant::now();
+        Heard {
+            published: HashMap::new(),
+            publishes: 0,
+            working: HashMap::new(),
+            ended: HashMap::new(),
+            quiescent: None,
+            status: None,
+            ij_server: false,
+            ij_ready: false,
+            importing: false,
+            import_logged: false,
+            import_failed: None,
+            started_at: now,
+            last_heard: now,
+        }
     }
 
     fn take(&mut self, n: Notification) {
         let p = &n.params;
+        if n.method.starts_with("intellij/") {
+            self.ij_server = true;
+        }
         match n.method.as_str() {
             "textDocument/publishDiagnostics" => {
                 let Some(uri) = p.get("uri").and_then(Value::as_str) else { return };
@@ -117,6 +148,9 @@ impl Heard {
                     Some("end") => {
                         self.working.remove(&token);
                         *self.ended.entry(token).or_insert(0) += 1;
+                        if self.working.is_empty() && self.import_logged {
+                            self.importing = false;
+                        }
                     }
                     _ => {}
                 }
@@ -125,6 +159,32 @@ impl Heard {
                 let said = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
                 self.quiescent = p.get("quiescent").and_then(Value::as_bool);
                 self.status = Some(Status { health: said("health"), message: said("message") });
+            }
+            "intellij/importLog" => {
+                if p.get("started").and_then(Value::as_bool) == Some(true) {
+                    self.importing = true;
+                    self.import_logged = false;
+                    self.import_failed = None;
+                }
+                if p.get("succeeded").and_then(Value::as_bool) == Some(true) {
+                    self.import_logged = true;
+                    if self.working.is_empty() {
+                        self.importing = false;
+                    }
+                }
+                if p.get("failed").and_then(Value::as_bool) == Some(true) {
+                    self.import_logged = true;
+                    self.importing = false;
+                    let msg = p.get("message").and_then(Value::as_str).unwrap_or("the build import failed");
+                    self.import_failed = Some(msg.to_string());
+                }
+            }
+            "intellij/workspaceImportState" => {
+                if p.get("phase").and_then(Value::as_str) == Some("FINISHED") {
+                    self.importing = false;
+                    self.import_logged = true;
+                    self.ij_ready = true;
+                }
             }
             _ => {}
         }

@@ -179,21 +179,25 @@ impl Live {
                 held.then(|| self.items(&key, publishes, version))
             }
             // Asked for (textDocument/diagnostic) once the server is ready
-            // (Go's server, through SolidLSP).
-            Settle::Pull => {
+            // (Go's server through SolidLSP, JetBrains' IntelliJ server).
+            Settle::Pull => loop {
                 if !self.ready(at)? {
                     return Ok(Diagnosed::Unsettled(self.out_of_time()));
                 }
                 let left = self.left();
-                match self.client.request("textDocument/diagnostic", json!({"textDocument": {"uri": uri}}), left) {
+                let res = match self.client.request("textDocument/diagnostic", json!({"textDocument": {"uri": uri}}), left) {
                     Ok(report) => match report.get("items").and_then(Value::as_array) {
                         Some(items) => Some(items.iter().map(diag).collect()),
                         None => return Err(format!("the {} language server answered textDocument/diagnostic with no items", self.lang)),
                     },
                     Err(LspError::Timeout(_)) => None,
                     Err(e) => return Err(self.said(e)),
+                };
+                if res.is_some() && (self.client.heard().importing || !self.client.heard().working.is_empty()) {
+                    continue;
                 }
-            }
+                break res;
+            },
             // rust-analyzer: its own diagnostics come at once, the
             // compiler's only from the check a save starts (cargo check), and
             // it publishes only the sets that change. So the answer is the
@@ -305,14 +309,34 @@ impl Live {
     // deadline.
     fn ready(&mut self, at: Instant) -> Result<bool, String> {
         let check = self.settle == Settle::Check;
+        let pull = self.settle == Settle::Pull;
         let ready = |h: &Heard| {
             if check {
                 h.quiescent == Some(true)
+            } else if pull {
+                if h.import_failed.is_some() && !h.importing && h.working.is_empty() {
+                    return true;
+                }
+                let since_start = h.started_at.elapsed();
+                let first_import_due = !h.ij_ready
+                    && (since_start < Duration::from_secs(3)
+                        || (h.ij_server && since_start < Duration::from_secs(30)));
+                !h.importing
+                    && !first_import_due
+                    && h.working.is_empty()
+                    && h.quiescent != Some(false)
+                    && h.last_heard.max(at).elapsed() >= SILENCE
             } else {
                 h.last_heard.max(at).elapsed() >= SILENCE && h.working.is_empty() && h.quiescent != Some(false)
             }
         };
-        self.client.wait_until(self.deadline, ready).map_err(|e| self.said(e))
+        let held = self.client.wait_until(self.deadline, ready).map_err(|e| self.said(e))?;
+        if held {
+            if let Some(why) = &self.client.heard().import_failed {
+                return Err(format!("import_failed: {why}"));
+            }
+        }
+        Ok(held)
     }
 
     // Takes in what the server sends until it has been silent for SILENCE.
@@ -843,7 +867,8 @@ mod tests {
         let make = |seq: u64, version: Option<i64>| {
             let mut published = HashMap::new();
             published.insert(key.clone(), Published { seq, version, diagnostics: vec![json!({"message": "err"})] });
-            Heard { published, publishes: seq, working: HashMap::new(), ended: HashMap::new(), quiescent: None, status: None, last_heard: Instant::now() }
+            let now = Instant::now();
+            Heard { published, publishes: seq, working: HashMap::new(), ended: HashMap::new(), quiescent: None, status: None, ij_server: false, ij_ready: false, importing: false, import_logged: false, import_failed: None, started_at: now, last_heard: now }
         };
 
         let h1 = make(1, Some(1));

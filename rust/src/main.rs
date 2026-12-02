@@ -5,8 +5,7 @@
 //   swan serve [<db> | --maps <data-root>]   MCP over stdio
 //
 // Carried over from src/swan.goose (docs/rust-port.md has the bar and the
-// stages). A command whose stage is not carried over yet says so and exits
-// with NOT_CARRIED, so a comparison can tell "not yet" from "wrong".
+// stages).
 
 mod broke;
 mod change;
@@ -34,7 +33,6 @@ mod scip;
 mod seal;
 mod serve;
 mod serve_edit;
-mod serve_forward;
 mod serve_live;
 mod serve_read;
 mod serve_repo;
