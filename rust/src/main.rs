@@ -10,6 +10,7 @@
 
 mod broke;
 mod change;
+mod checkers;
 mod db;
 mod diag;
 mod edit;
@@ -32,6 +33,7 @@ mod rustproj;
 mod scip;
 mod seal;
 mod serve;
+mod serve_edit;
 mod serve_forward;
 mod serve_live;
 mod serve_read;
@@ -74,21 +76,9 @@ usage: swan map <repo> <out-dir> [--clean]  index or refresh; --clean bypasses a
        swan serve [<db> | --maps <data-root>]
 ";
 
-/// Exit code of a command whose stage is not carried over yet. Not a code
-/// the Goose program gives (it uses 0, 1 and 2).
-const NOT_CARRIED: i32 = 70;
-
 fn usage() -> ! {
     let _ = std::io::stderr().write_all(USAGE.as_bytes());
     exit(2);
-}
-
-pub(crate) fn not_carried(command: &[u8], stage: u8) -> ! {
-    let mut msg = b"swan (rust): ".to_vec();
-    msg.extend_from_slice(command);
-    msg.extend_from_slice(format!(" is not carried over yet (stage {stage} of docs/rust-port.md)\n").as_bytes());
-    let _ = std::io::stderr().write_all(&msg);
-    exit(NOT_CARRIED);
 }
 
 // The map at path, for a job of its own: the freshness state stays with the
@@ -269,7 +259,12 @@ fn main() {
     } else if cmd == b"cargo-projects" && n == 3 {
         write_stdout(&rustproj::cargo_projects_report(&abs_path(&a[2])));
     } else if cmd == b"check" && n == 4 {
-        not_carried(cmd, 6);
+        let mut report: Vec<u8> = Vec::new();
+        let ok = checkers::check_main(&a[2], &a[3], &mut report);
+        print(&report);
+        if !ok {
+            exit(1);
+        }
     } else if cmd == b"broke" && n >= 4 {
         exit(broke::broke_main(&a[2], &a[3..]));
     } else if cmd == b"lsp-index" && (n == 6 || (n == 8 && is(6, "--within"))) {
@@ -295,11 +290,29 @@ fn main() {
             exit(1);
         }
     } else if cmd == b"format" && n >= 5 {
-        not_carried(cmd, 6);
+        let mut files = Vec::new();
+        for f in &a[4..] {
+            files.extend_from_slice(f);
+            files.push(b'\n');
+        }
+        let mut report: Vec<u8> = Vec::new();
+        let ok = modules::format_main(&a[2], &a[3], &files, &mut report);
+        print(&report);
+        if !ok {
+            exit(1);
+        }
     } else if cmd == b"test" && n >= 5 {
-        not_carried(cmd, 6);
+        let mut report: Vec<u8> = Vec::new();
+        let rel: &[u8] = if n > 5 { &a[5] } else { b"" };
+        let ok = modules::test_main(&a[2], &a[3], &a[4], rel, 3, &mut report);
+        print(&report);
+        if !ok {
+            exit(1);
+        }
     } else if cmd == b"diagnostics" && n == 4 {
-        not_carried(cmd, 6);
+        let mut report: Vec<u8> = Vec::new();
+        diag::diagnostics_main(&a[2], &a[3], &mut report);
+        print(&report);
     } else if cmd == b"serve" && n == 3 {
         exit(serve::serve_main(&a[2]));
     } else if cmd == b"serve" && (n == 2 || (n == 4 && is(2, "--maps"))) {

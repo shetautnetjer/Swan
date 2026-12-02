@@ -485,14 +485,20 @@ fn unknown_tool_answers_unknown_tool() {
 fn forwarded_tool_without_swan_goose_serve_returns_error() {
     let mut srv_unset =
         Server::start_initialized_with_env_changes("forward-unset-env", &[], &["SWAN_GOOSE_SERVE"]);
-    let (is_error, text) = srv_unset.call_tool_raw("rename_symbol", json!({}));
+    let (is_error, text) = srv_unset.call_tool_raw(
+        "get_diagnostics",
+        json!({"live": true, "relative_path": "Main.java"}),
+    );
     assert!(is_error, "expected MCP tool error when unset, got ok: {text}");
     assert!(text.contains("SWAN_GOOSE_SERVE"), "{text}");
     assert_eq!(srv_unset.close_and_wait(), 0);
 
     let mut srv_empty =
         Server::start_initialized_with_env("forward-empty-env", &[("SWAN_GOOSE_SERVE", "")]);
-    let (is_error2, text2) = srv_empty.call_tool_raw("update_map", json!({}));
+    let (is_error2, text2) = srv_empty.call_tool_raw(
+        "get_diagnostics",
+        json!({"live": true, "relative_path": "Main.cs"}),
+    );
     assert!(is_error2, "expected MCP tool error when empty, got ok: {text2}");
     assert!(text2.contains("SWAN_GOOSE_SERVE"), "{text2}");
     assert_eq!(srv_empty.close_and_wait(), 0);

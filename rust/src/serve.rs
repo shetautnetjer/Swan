@@ -164,7 +164,7 @@ impl SwanServer {
     }
 
     fn dispatch_tool(&self, name: &str, args: &serde_json::Value) -> CallToolResult {
-        // Validate build even without a repo, before selection or reopening.
+        // Validate build and clean even without a repo, before selection or reopening.
         let build = match args.get("build") {
             None => true,
             Some(v) => match v.as_bool() {
@@ -176,6 +176,24 @@ impl SwanServer {
                 }
             },
         };
+        let clean = match args.get("clean") {
+            None => false,
+            Some(v) => match v.as_bool() {
+                Some(b) => b,
+                None if name == "update_map" => {
+                    return CallToolResult::error(vec![ContentBlock::text(
+                        "clean must be a boolean",
+                    )]);
+                }
+                None => false,
+            },
+        };
+        let repo = args.get("repo").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+        if name == "update_map" && clean && repo.is_empty() {
+            return CallToolResult::error(vec![ContentBlock::text(
+                "clean rebuild requires an explicit repo root",
+            )]);
+        }
         if name == "use_repo" {
             let path = args.get("path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
             let mut cur = self.selected.lock().unwrap_or_else(|e| e.into_inner());
@@ -218,20 +236,32 @@ impl SwanServer {
             return res;
         }
         let is_read = serve_read::is_read_tool(name);
+        let is_edit = matches!(
+            name,
+            "replace_symbol_body"
+                | "insert_after_symbol"
+                | "insert_before_symbol"
+                | "rename_symbol"
+                | "rewrite_pattern"
+                | "edit_batch"
+        );
         let is_broke = name == "what_broke";
         let is_wings = serve_wings::is_wings_tool(name);
+        let is_map_or_check = matches!(name, "update_map" | "check_errors");
+        let is_format_or_test = matches!(name, "format_file" | "run_tests");
         let is_live = (name == "find_implementations" || name == "get_diagnostics")
             && args.get("live").and_then(serde_json::Value::as_bool) == Some(true);
-        if !is_read && !is_broke && !is_wings {
+        if !is_read && !is_edit && !is_broke && !is_wings && !is_map_or_check && !is_format_or_test
+        {
             return CallToolResult::error(vec![ContentBlock::text(format!(
                 "unknown tool: {name}"
             ))]);
         }
-        let repo = args.get("repo").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
         let mut cur = self.selected.lock().unwrap_or_else(|e| e.into_inner());
         let prev = cur.clone();
         let mut snap = if !repo.is_empty() {
-            match serve_repo::select_open(&self.maps_root, repo, build, false, &mut cur) {
+            let allow_build = build && !(name == "update_map" && clean);
+            match serve_repo::select_open(&self.maps_root, repo, allow_build, false, &mut cur) {
                 Ok((snap, _)) => snap,
                 Err(e) => {
                     return CallToolResult::error(vec![ContentBlock::text(
@@ -332,6 +362,106 @@ impl SwanServer {
                 None => CallToolResult::error(vec![ContentBlock::text(format!(
                     "not yet in the Rust server: {name}"
                 ))]),
+            };
+        }
+        if is_map_or_check {
+            let root = meta_value(&snap.db, b"root");
+            let dir = meta_value(&snap.db, b"source");
+            snap.commit();
+            if root.is_empty() || dir.is_empty() {
+                return CallToolResult::error(vec![ContentBlock::text(
+                    "the map does not record its repo; rebuild it with swan map",
+                )]);
+            }
+            if clean {
+                let abs_repo = crate::sys::realpath(repo).unwrap_or_else(|| repo.to_vec());
+                if abs_repo != root {
+                    return CallToolResult::error(vec![ContentBlock::text(
+                        "clean rebuild requires repo to be the exact recorded root, not a path inside an ancestor map",
+                    )]);
+                }
+                let recorded_map =
+                    crate::sys::realpath(&[&dir[..], b"/swan.db"].concat());
+                let selected_map = crate::sys::realpath(&map_path);
+                if recorded_map.is_none() || selected_map.is_none() || recorded_map != selected_map
+                {
+                    return CallToolResult::error(vec![ContentBlock::text(
+                        "clean rebuild refused: selected map does not match its recorded output directory",
+                    )]);
+                }
+            }
+            let mut report = Vec::new();
+            let ok = if name == "update_map" {
+                crate::pipeline::map_main(&root, &dir, &mut report, clean)
+            } else {
+                crate::checkers::check_main(&root, &dir, &mut report)
+            };
+            let text = String::from_utf8_lossy(&report).into_owned();
+            return if ok {
+                CallToolResult::success(vec![ContentBlock::text(text)])
+            } else {
+                CallToolResult::error(vec![ContentBlock::text(text)])
+            };
+        }
+        if is_format_or_test {
+            let root = meta_value(&snap.db, b"root");
+            let dir = meta_value(&snap.db, b"source");
+            snap.commit();
+            if root.is_empty() || dir.is_empty() {
+                return CallToolResult::error(vec![ContentBlock::text(
+                    "the map does not record its repo; rebuild it with swan map",
+                )]);
+            }
+            let mut report = Vec::new();
+            let np = args.get("name_path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+            let rel = args.get("relative_path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+            let ok = if name == "format_file" {
+                crate::modules::format_main(&root, &dir, &[rel, b"\n"].concat(), &mut report)
+            } else {
+                let depth = args.get("depth").and_then(serde_json::Value::as_i64).unwrap_or(3).min(6);
+                let target = if !np.is_empty() { np } else { rel };
+                let rel_arg = if !np.is_empty() { rel } else { b"" };
+                crate::modules::test_main(&root, &dir, target, rel_arg, depth, &mut report)
+            };
+            let text = String::from_utf8_lossy(&report).into_owned();
+            return if ok {
+                CallToolResult::success(vec![ContentBlock::text(text)])
+            } else {
+                CallToolResult::error(vec![ContentBlock::text(text)])
+            };
+        }
+        if is_edit {
+            snap.end_tx();
+            let _ = snap.db.exec(b"PRAGMA busy_timeout = 5000;");
+            let mut out = Vec::new();
+            let name_path = args.get("name_path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+            let rel = args.get("relative_path").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+            let ok = if name == "rename_symbol" {
+                let new_name = args.get("new_name").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                let apply = args.get("apply").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                crate::edit::rename_symbol(&snap.db, &snap.fresh, name_path, rel, new_name, apply, &mut out)
+            } else if name == "rewrite_pattern" {
+                let pat = args.get("pattern").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                let rw = args.get("rewrite").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                let lang = args.get("language").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                let apply = args.get("apply").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                crate::structural::rewrite_pattern(&snap.db, &snap.fresh, pat, rw, lang, rel, apply, &mut out)
+            } else if name == "edit_batch" {
+                crate::serve_edit::edit_batch(&snap.db, &snap.fresh, &map_path, args, &mut out)
+            } else {
+                let mode = match name {
+                    "replace_symbol_body" => crate::edit::EditMode::Replace,
+                    "insert_after_symbol" => crate::edit::EditMode::After,
+                    _ => crate::edit::EditMode::Before,
+                };
+                let body = args.get("body").and_then(serde_json::Value::as_str).unwrap_or("").as_bytes();
+                crate::edit::edit_symbol(&snap.db, &snap.fresh, mode, name_path, rel, body, &mut out)
+            };
+            let text = String::from_utf8_lossy(&out).into_owned();
+            return if ok {
+                CallToolResult::success(vec![ContentBlock::text(text)])
+            } else {
+                CallToolResult::error(vec![ContentBlock::text(text)])
             };
         }
         let mut out = Vec::new();

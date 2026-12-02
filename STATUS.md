@@ -3643,3 +3643,49 @@ Checked:
 - Live `scripts/swan-space doctor --json`: `ok: true` (`dev-firecracker`, `re-qemu`).
 - Live `scripts/swan-space fork swan-space-dev-base p2-smoke --offline`: `1.1.1.1:443` refused (`OSError: [Errno 101] Network is unreachable`) even after `sudo -n ip route del blackhole default` inside guest.
 - 5-trial `fork --offline` wall time: `[0.416, 0.414, 0.404, 0.407, 0.400]`, median `0.407 s`.
+
+## 2026-12-01T22:15Z: bump `wings/` submodule to Rust `spread-wings` (`P1-14`)
+
+Updated the `wings/` submodule gitlink from Goose `049fe53` to Rust `spread-wings/main` `78510a0` (schema 9 with `call_edges_callee` and `files_community` indexes), switched `scripts/build.sh` to build `wings/Cargo.toml` with `cargo build --release --locked`, and extended `scripts/swan-up` `cmd_pack` to collect compiled Rust crate licenses for `wings/`.
+
+Verified:
+- `swan-test-v4` microVM `scripts/space-test.sh`: exit 0 (58 + 336 Goose checks, 95 Python tests, cosmetic/layer/piece/path-hygiene checks all passed).
+- `bin/spread-wings` size: 8,226,168 bytes (7.9 MiB, vs 33.5 MB Goose baseline; zero `goose runtime error` strings); `fixtures/tiny-ts` index writes `meta.schema = 9` and creates `call_edges_callee` and `files_community`.
+- Scratch `rea` (`8,709` files, `65,152` definitions, `324,767` call links): schema 9 `overview` 3-trial median `1,470.2 ms` (`[1460.8, 1470.2, 1477.4]`, 25 communities, vs 94 s Goose baseline).
+
+## 2026-12-01T22:24Z: port symbol editing and `rename_symbol` to Rust (`P1-9`)
+
+Ported `Target`, `EditMode`, `resolve_target`, `shift_span`, `end_of`, `used_by`, `edit_symbol`, and `rename_symbol` (including method-family and Python class-attribute-family recursive CTEs) from `src/edit.goose` into `rust/src/edit.rs`. Dispatched `replace_symbol_body`, `insert_after_symbol`, `insert_before_symbol`, and `rename_symbol` natively in `rust/src/serve.rs` (releasing the read snapshot via `snap.end_tx()` and setting `PRAGMA busy_timeout = 5000`), removed those 4 tools from `rust/src/serve_forward.rs`, and added `rust/tests/edit_symbols.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 163 passed, 0 failed (12 ignored requiring external LSPs; `edit_symbols` 3/3 with `SWAN_GOOSE_SERVE` unset, `serve` 32/32, `serve_repo` 30/30, `serve_forward` `is_forwarded_tool_matches_exact_six_tools`).
+- `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=bin/swan bin/swan-check edit`: 16/16 passed.
+- `fixtures/tiny-ts` `rename_symbol` latency (native Rust `bin/swan-rs`): plan `1.07 ms`, apply `8.36 ms`.
+
+## 2026-12-01T22:34Z: port `rewrite_pattern` and atomic `edit_batch` to Rust (`P1-10`)
+
+Ported `fill_template` (`rust/src/treesitter.rs`), `rewrite_pattern` (`rust/src/structural.rs`), `wings_report` (`rust/src/wings.rs`), and `edit_batch` (`rust/src/serve_edit.rs`, atomic SQLite `SAVEPOINT swan_batch` + disk rollback on failure), dispatched both tools natively in `rust/src/serve.rs`, removed them from `rust/src/serve_forward.rs` (only 4 forwarded tools remain: `update_map`, `check_errors`, `run_tests`, `format_file`), and added `rust/tests/edit_batch.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 166 passed, 0 failed (12 ignored requiring external LSPs; `edit_batch` 1/1 and `edit_symbols` 3/3 with `SWAN_GOOSE_SERVE` unset, `fill_template` 1/1, `serve_forward` `is_forwarded_tool_matches_exact_four_tools`).
+- `SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check edit structural`: 47 passed, 0 failed (`edit` 16/16, `structural` 31/31 with zero Goose child).
+- `rewrite_pattern(apply:false)` (`return $X`): `fixtures/tiny-ts` `1.09 ms` (13 matches); sealed scratch `Agent-Reach` 3-trial median `10.23 ms` (`[9.86, 10.23, 11.89]`, 801 matches).
+
+## 2026-12-02T11:20Z: port `update_map`, `swan diagnostics`, and `swan check` / `check_errors` to Rust (`P1-11`)
+
+Ported `diagnostics_main` (`rust/src/diag.rs`), module runner (`ModCtx`, `mod_ctx`, `run_module`, `parse_github`, `module_langs`, `lang_of_path` in `rust/src/modules.rs`), compiler/linter parsers and `check_main` (`rust/src/checkers.rs`), and CLI `check` & `diagnostics` (`rust/src/main.rs`). Dispatched `update_map` (with pre-selection `clean` boolean & explicit-root guards, plus exact-root & recorded-map validation) and `check_errors` natively in `rust/src/serve.rs` (releasing `snap.commit()` before running), removed both from `rust/src/serve_forward.rs`, and added `rust/tests/checkers.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 100% pass (incl. `checkers` 3/3 and 6 parser unit tests with `SWAN_GOOSE_SERVE` unset).
+- `SWAN_TRUST_BUILD=1 SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check diag`: 8/8 checks passed, 0 failed.
+- `swan diagnostics` on 1,000 synthetic diagnostics: `10 ms` (`<= 200 ms`).
+- Limits: `tests/test_clean_reindex.py` and `tests/test_request_build_policy.py` disposable installation harnesses only stub `.tools/runtime/bin/bun` without copying `bin/swan-flatten` or `bin/eggshell`.
+
+## 2026-12-02T11:35Z: port `swan format` / `format_file` and `swan test` / `run_tests` to Rust (`P1-12`)
+
+Ported `format_main`, `affected_tests` (recursive call-graph + `is_impl = 1` override + Rust `mod tests` traversal), and `test_main` into `rust/src/modules.rs`. Wired CLI `format` and `test` in `rust/src/main.rs` (removing the last `not_carried` calls), dispatched `format_file` and `run_tests` natively in `rust/src/serve.rs` after `snap.commit()`, updated `rust/src/serve_forward.rs::is_forwarded_tool` to return `false` for all tools, and added `rust/tests/format_and_test.rs`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 100% pass (incl. `format_and_test` across TypeScript/Python/Rust with `SWAN_GOOSE_SERVE` unset).
+- `SWAN_TRUST_BUILD=1 SWAN_SERVE_BIN=bin/swan-rs SWAN_GOOSE_SERVE=/nonexistent bin/swan-check lang`: 131 checks passed, 0 failed with zero Goose forwarding.
+- `affected_tests` SQL traversal on `fixtures/tiny-ts` (`summary`): `0.25 ms` (`<= 50 ms`).
