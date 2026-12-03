@@ -595,6 +595,78 @@ fn run_inner(argv: &[&[u8]], cwd: &[u8], env: &[&[u8]], timeout_ms: i64, out: &m
     }
 }
 
+/// True when fd 0 has at least one byte immediately readable without blocking.
+pub fn stdin_has_pending() -> bool {
+    let mut pfd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+    let r = unsafe { libc::poll(&mut pfd, 1, 0) };
+    r > 0 && (pfd.revents & libc::POLLIN) != 0
+}
+
+/// Reads one newline-terminated line from fd 0 strictly one byte at a time so
+/// pipelined requests stay in the kernel pipe across execv. Returns false on
+/// EOF before any bytes or on read error.
+pub fn read_stdin_line(out: &mut Vec<u8>) -> bool {
+    let mut b: u8 = 0;
+    loop {
+        let n = unsafe { libc::read(0, &mut b as *mut u8 as *mut libc::c_void, 1) };
+        if n == 1 {
+            out.push(b);
+            if b == b'\n' {
+                return true;
+            }
+        } else if n == 0 {
+            return !out.is_empty();
+        } else if errno() != libc::EINTR {
+            return false;
+        }
+    }
+}
+
+/// Writes all bytes of `data` directly to fd 1, retrying on EINTR.
+pub fn write_stdout_all(data: &[u8]) -> bool {
+    let mut off = 0;
+    while off < data.len() {
+        let n = unsafe {
+            libc::write(1, data[off..].as_ptr() as *const libc::c_void, data.len() - off)
+        };
+        if n > 0 {
+            off += n as usize;
+        } else if n < 0 && errno() == libc::EINTR {
+            continue;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Replaces the current process image with `target`, setting `env_vars` first.
+/// Returns false only if `execv` fails or an argument contains a NUL byte.
+pub fn reexec(target: &[u8], argv: &[&[u8]], env_vars: &[(&[u8], &[u8])]) -> bool {
+    let Ok(c_target) = CString::new(target) else {
+        return false;
+    };
+    let mut c_args = Vec::with_capacity(argv.len());
+    for a in argv {
+        let Ok(ca) = CString::new(*a) else {
+            return false;
+        };
+        c_args.push(ca);
+    }
+    let mut ptrs: Vec<*const libc::c_char> = c_args.iter().map(|s| s.as_ptr()).collect();
+    ptrs.push(std::ptr::null());
+    for (k, v) in env_vars {
+        std::env::set_var(OsStr::from_bytes(k), OsStr::from_bytes(v));
+    }
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    unsafe {
+        libc::execv(c_target.as_ptr(), ptrs.as_ptr());
+    }
+    false
+}
+
 /// A file's size in bytes (stat(2), links followed), or -1
 /// (native/swan_sys.c, swan_file_size).
 pub fn file_size(p: &[u8]) -> i64 {

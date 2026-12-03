@@ -3,6 +3,7 @@
 // map replacements, refreshes and disk edits are seen on the next call.
 
 use std::io::Write;
+use std::os::unix::ffi::OsStringExt;
 use std::sync::{Arc, Mutex};
 
 use rmcp::{
@@ -15,7 +16,7 @@ use rmcp::{
         NotificationContext, QuitReason, RequestContext, ServerInitializeError, serve_server,
     },
 };
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::db::Db;
 use crate::fresh::Fresh;
@@ -500,7 +501,157 @@ where
     code
 }
 
+// Records argv[0] absolutized via cwd without resolving symlinks, matching
+// src/serve.goose:745-752. Empty when argv[0] has no '/'.
+fn launch_path_init() -> Vec<u8> {
+    let Some(arg0) = std::env::args_os().next() else {
+        return Vec::new();
+    };
+    let a0 = arg0.into_vec();
+    if !a0.contains(&b'/') {
+        return Vec::new();
+    }
+    if a0.starts_with(b"/") {
+        return a0;
+    }
+    let Some(cwd) = crate::sys::realpath(b".") else {
+        return Vec::new();
+    };
+    [&cwd[..], b"/", &a0[..]].concat()
+}
+
+// The build `serve_launch` leads to now, when it is another file than the one
+// running; None otherwise. A binary rewritten in place is the same file.
+fn restart_target(serve_launch: &[u8]) -> Option<Vec<u8>> {
+    if serve_launch.is_empty() || crate::sys::env(b"SWAN_NO_RESTART") == b"1" {
+        return None;
+    }
+    let now = crate::sys::realpath(serve_launch)?;
+    if !crate::sys::file_exists(&now) {
+        return None;
+    }
+    let exe = crate::sys::exe_path()?;
+    let cur = exe.strip_suffix(b" (deleted)").unwrap_or(&exe);
+    if now.as_slice() == cur {
+        return None;
+    }
+    Some(now)
+}
+
+// Replaces this server with `target`, keeping the selected repo. Returns only
+// if exec failed (live servers stay stopped and are warmed on the next call).
+fn restart_into(target: &[u8], serve_launch: &[u8], server: &SwanServer) -> bool {
+    let selected_map = server
+        .selected
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|s| s.map.clone())
+        .unwrap_or_default();
+    server.live.lock().unwrap_or_else(|e| e.into_inner()).stop();
+    let msg = [b"swan serve: moving to ", target].concat();
+    write_stderr_line(&msg);
+    let ok = crate::sys::reexec(
+        target,
+        &[serve_launch, b"serve", b"--maps", &server.maps_root],
+        &[(b"SWAN_RESTARTED", b"1"), (b"SWAN_RESTART_MAP", &selected_map)],
+    );
+    if !ok {
+        write_stderr_line(b"swan serve: exec failed; after the next answer");
+    }
+    ok
+}
+
+// Normalizes `initialize` (filling missing params defaults for minimal clients)
+// and auto-injects `notifications/initialized` if a request/notification
+// arrives right after `initialize` without the client sending it.
+fn prepare_client_line(
+    line: &[u8],
+    saw_init: &mut bool,
+    sent_initialized: &mut bool,
+) -> (Option<Vec<u8>>, Vec<u8>, bool) {
+    let trimmed = line
+        .iter()
+        .copied()
+        .collect::<Vec<u8>>();
+    let Ok(mut val) = serde_json::from_slice::<serde_json::Value>(&trimmed) else {
+        let mut out = trimmed;
+        out.push(b'\n');
+        return (None, out, true);
+    };
+    let method = val.get("method").and_then(|m| m.as_str()).map(str::to_owned);
+    let has_id = val.get("id").is_some();
+    if method.as_deref() == Some("initialize") {
+        let params = val.as_object_mut().and_then(|o| {
+            if !o.contains_key("params") || o.get("params").is_some_and(|p| p.is_null()) {
+                o.insert("params".to_string(), serde_json::json!({}));
+            }
+            o.get_mut("params").and_then(|p| p.as_object_mut())
+        });
+        if let Some(p) = params {
+            if !p.contains_key("protocolVersion") {
+                p.insert("protocolVersion".to_string(), serde_json::json!("2025-06-18"));
+            }
+            if !p.contains_key("capabilities") {
+                p.insert("capabilities".to_string(), serde_json::json!({}));
+            }
+            if !p.contains_key("clientInfo") {
+                p.insert(
+                    "clientInfo".to_string(),
+                    serde_json::json!({"name": "client", "version": "0"}),
+                );
+            }
+        }
+        *saw_init = true;
+        let mut out = serde_json::to_vec(&val).unwrap_or(trimmed);
+        out.push(b'\n');
+        return (None, out, has_id);
+    }
+    if method.as_deref() == Some("notifications/initialized") {
+        *sent_initialized = true;
+        let mut out = trimmed;
+        out.push(b'\n');
+        return (None, out, false);
+    }
+    let preamble = if *saw_init && !*sent_initialized {
+        *sent_initialized = true;
+        Some(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n".to_vec())
+    } else {
+        None
+    };
+    let mut out = trimmed;
+    out.push(b'\n');
+    (preamble, out, has_id)
+}
+
+async fn write_proxy_line<W: AsyncWrite + Unpin>(w: &mut W, line: &[u8]) -> bool {
+    w.write_all(line).await.is_ok() && w.flush().await.is_ok()
+}
+
+async fn read_proxy_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>, out: &mut Vec<u8>) -> bool {
+    out.clear();
+    match r.read_until(b'\n', out).await {
+        Ok(n) => n > 0,
+        Err(_) => false,
+    }
+}
+
 fn run_server(server: SwanServer) -> i32 {
+    let serve_launch = launch_path_init();
+    let restarted = crate::sys::env(b"SWAN_RESTARTED") == b"1";
+    if restarted {
+        let m = crate::sys::env(b"SWAN_RESTART_MAP");
+        if !m.is_empty() && crate::sys::file_exists(&m) {
+            if let Ok(snap) = open_map_snapshot(&m) {
+                let root = meta_value(&snap.db, b"root");
+                snap.commit();
+                *server.selected.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(Selected { root, map: m });
+                *server.live.lock().unwrap_or_else(|e| e.into_inner()) = LiveManager::new(true);
+            }
+        }
+    }
+
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -509,8 +660,92 @@ fn run_server(server: SwanServer) -> i32 {
         }
     };
     rt.block_on(async move {
-        let (stdin, stdout) = rmcp::transport::stdio();
-        serve_io(server, stdin, stdout).await
+        let (mut proxy_w, rmcp_r) = tokio::io::duplex(256 * 1024);
+        let (rmcp_w, proxy_r) = tokio::io::duplex(256 * 1024);
+        let mut reader = BufReader::new(proxy_r);
+        let task = tokio::spawn(serve_io(server.clone(), rmcp_r, rmcp_w));
+
+        let mut saw_init = false;
+        let mut sent_initialized = false;
+        let mut reply_buf = Vec::new();
+
+        if restarted {
+            let init_msg = br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"swan-reexec","version":"0"}}}"#;
+            let mut init_line = init_msg.to_vec();
+            init_line.push(b'\n');
+            if !write_proxy_line(&mut proxy_w, &init_line).await
+                || !read_proxy_line(&mut reader, &mut reply_buf).await
+                || !write_proxy_line(
+                    &mut proxy_w,
+                    b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+                )
+                .await
+            {
+                drop(proxy_w);
+                return task.await.unwrap_or(1);
+            }
+            let _ = crate::sys::write_stdout_all(
+                b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n",
+            );
+            saw_init = true;
+            sent_initialized = true;
+        }
+
+        loop {
+            let read_res = tokio::task::spawn_blocking(|| {
+                let mut line = Vec::new();
+                if crate::sys::read_stdin_line(&mut line) {
+                    Some(line)
+                } else {
+                    None
+                }
+            })
+            .await;
+            let Some(raw) = read_res.ok().flatten() else {
+                break;
+            };
+            let trimmed: Vec<u8> = raw
+                .iter()
+                .copied()
+                .skip_while(|b| b.is_ascii_whitespace())
+                .collect();
+            let trimmed_len = trimmed
+                .iter()
+                .rposition(|b| !b.is_ascii_whitespace())
+                .map_or(0, |i| i + 1);
+            if trimmed_len == 0 {
+                continue;
+            }
+            let (preamble, fwd, expects_reply) = prepare_client_line(
+                &trimmed[..trimmed_len],
+                &mut saw_init,
+                &mut sent_initialized,
+            );
+            if let Some(pre) = preamble {
+                if !write_proxy_line(&mut proxy_w, &pre).await {
+                    break;
+                }
+            }
+            if !write_proxy_line(&mut proxy_w, &fwd).await {
+                break;
+            }
+            if expects_reply {
+                if !read_proxy_line(&mut reader, &mut reply_buf).await {
+                    break;
+                }
+                if !crate::sys::write_stdout_all(&reply_buf) {
+                    break;
+                }
+                if let Some(target) = restart_target(&serve_launch) {
+                    if !crate::sys::stdin_has_pending() {
+                        restart_into(&target, &serve_launch, &server);
+                    }
+                }
+            }
+        }
+
+        drop(proxy_w);
+        task.await.unwrap_or(1)
     })
 }
 

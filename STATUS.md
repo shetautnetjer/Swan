@@ -3699,3 +3699,12 @@ Verified in `swan-test-v4` microVM:
 - Rust `bin/swan` (no Goose `bin/swan` on disk) with `SWAN_TRUST_BUILD=1 SWAN_SERVE_BIN=bin/swan bin/swan-check live game kotlin`: `70/70` passed (`28/28` live, `36/36` game, `6/6` kotlin).
 - Kotlin diagnostic latency on `fixtures/tiny-kt` (`SWAN_TRUST_BUILD=1`): cold with Gradle import `8679 ms`, warm after edit `525 ms` (`0.525 s`), warm after undo `459 ms` (`0.459 s`, `<= 8.0 s`).
 
+## 2026-12-02T16:45Z: add `swan serve` self-reexec with `rmcp` init-replay (`P1-13b`)
+
+Rust `swan serve` previously passed raw `stdio()` directly to `rmcp`, so it never re-execed when the `swan-up` symlink moved, could not preserve pipelined requests in fd 0, and rejected minimal `initialize` (`params: {}`) or missing `notifications/initialized`. Added `stdin_has_pending`, `read_stdin_line` (1-byte-at-a-time raw `libc::read(0, ...)`), `write_stdout_all`, and `reexec` (`rust/src/sys.rs`), plus `launch_path_init`, `restart_target` (honoring `SWAN_NO_RESTART=1` and skipping in-place rewrites), `restart_into` (`SWAN_RESTARTED=1` + `SWAN_RESTART_MAP=<map>`), and a `tokio::io::duplex` proxy in `rust/src/serve.rs` that normalizes `initialize`, auto-injects `notifications/initialized` if omitted, replays synthetic init on `SWAN_RESTARTED=1` while discarding the synthetic init reply and emitting `notifications/tools/list_changed`, and defers `execv` whenever `poll(fd 0, POLLIN, 0)` sees pipelined bytes. Updated `tests/test_serve_restart.py` to support `SWAN_SERVE_BIN`.
+
+Verified in `swan-test-v4` microVM:
+- `cargo test --release --manifest-path rust/Cargo.toml`: 100% pass (12 ignored requiring external LSPs).
+- `SWAN_SERVE_BIN=build/rust/release/swan python3 -m unittest tests/test_serve_restart.py`: 3/3 passed (was 3/3 RED before fix).
+- Self-reexec switch time (`ping` -> `notifications/tools/list_changed` -> `find_symbol` on `fixtures/tiny-py`): 5-trial median `1.82 ms` (`[1.63, 1.68, 1.82, 1.87, 1.89]`, `<= 500 ms`, zero lost piped requests).
+- Limits: `tests/test_serve_restart.py` `setUp` still invokes `bin/swan map` so `swan_home()` resolves `tools/` and `.tools/` when `SWAN_SERVE_BIN` points to `build/rust/release/swan`.
