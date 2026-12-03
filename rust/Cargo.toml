@@ -31,17 +31,5 @@ tokio = { version = "1", features = ["rt", "macros", "io-std"] }
 # Builds tree-sitter and the grammars from goose-treesitter's own C (build.rs).
 cc = "=1.11.2"
 
-[[bin]]
-name = "port-trees"
-path = "src/bin/port-trees.rs"
-
-[[bin]]
-name = "port-json"
-path = "src/bin/port-json.rs"
-
-[[bin]]
-name = "port-sort"
-path = "src/bin/port-sort.rs"
-
 [profile.release]
 opt-level = 3

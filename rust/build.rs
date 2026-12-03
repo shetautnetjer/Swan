@@ -1,16 +1,16 @@
-// Builds tree-sitter and its grammars from the same C sources the Goose
-// program builds them from: goose-treesitter at the commit src/swan.goose
-// imports, as the Goose build fetched it (scripts/build.sh), with the file
-// and include lists of that package's own treesitter.build. The trees are
-// then the Goose program's by construction: one shim (ts_shim.c), one
-// runtime, the same grammars (docs/rust-port.md, stage 3).
+// Builds tree-sitter and its grammars from the pinned goose-treesitter C
+// sources (runtime + grammars, one shim ts_shim.c).
 //
-// SWAN_TREESITTER_SRC: the package's folder, when it is not in
-// .tools/goose-home (or $GOOSE_HOME) where the Goose build puts it.
+// Resolution order:
+//   1. SWAN_TREESITTER_SRC
+//   2. <repo>/.tools/treesitter (provisioned by scripts/fetch-tools.sh)
+//   3. <GOOSE_HOME or repo/.tools/goose-home>/pkg/github.com/shetautnetjer/goose-treesitter/<TREESITTER_SHA>
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+const TREESITTER_SHA: &str = "59313e9da0b9";
 
 fn quoted(list: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -35,26 +35,22 @@ fn list_of(build: &str, key: &str) -> Vec<String> {
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let repo = manifest.parent().unwrap().to_path_buf();
-    let swan_goose = repo.join("src/swan.goose");
-    println!("cargo:rerun-if-changed={}", swan_goose.display());
+    let local_ts = repo.join(".tools/treesitter");
+    println!("cargo:rerun-if-changed={}", local_ts.join("treesitter.build").display());
     println!("cargo:rerun-if-env-changed=SWAN_TREESITTER_SRC");
     println!("cargo:rerun-if-env-changed=GOOSE_HOME");
     let pkg: PathBuf = match env::var_os("SWAN_TREESITTER_SRC") {
         Some(p) => PathBuf::from(p),
+        None if local_ts.join("treesitter.build").is_file() => local_ts,
         None => {
-            let text = fs::read_to_string(&swan_goose).expect("src/swan.goose");
-            let tag = "shetautnetjer/goose-treesitter@";
-            let at = text.find(tag).expect("src/swan.goose imports no goose-treesitter") + tag.len();
-            let sha: String = text[at..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
-            assert!(sha.len() >= 12, "goose-treesitter is not imported by commit in src/swan.goose");
             let home = env::var_os("GOOSE_HOME").map(PathBuf::from).unwrap_or_else(|| repo.join(".tools/goose-home"));
-            home.join("pkg/github.com/shetautnetjer/goose-treesitter").join(&sha[..12])
+            home.join("pkg/github.com/shetautnetjer/goose-treesitter").join(TREESITTER_SHA)
         }
     };
     let build_file = pkg.join("treesitter.build");
     let build = fs::read_to_string(&build_file).unwrap_or_else(|_| {
         panic!(
-            "goose-treesitter is not at {}: run scripts/build.sh first (the Goose build fetches it), or set SWAN_TREESITTER_SRC",
+            "goose-treesitter is not at {}: run scripts/fetch-tools.sh first, or set SWAN_TREESITTER_SRC",
             pkg.display()
         )
     });

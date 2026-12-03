@@ -59,7 +59,8 @@ class PackageTests(unittest.TestCase):
         self.write_receipt()
         self.licenses = self.base / "licenses"
         self.licenses.mkdir()
-        (self.licenses / "Goose-LICENSE").write_text("test compiled license\n")
+        (self.licenses / "LICENSE").write_text("test swan license\n")
+        (self.licenses / "NOTICE").write_text("test swan notice\n")
         self.output = self.base / "candidate artifacts"
 
     def git(self, *arguments):
@@ -78,7 +79,7 @@ class PackageTests(unittest.TestCase):
         """Export the isolated fixture using test defaults and explicitly requested overrides."""
         values = {"root": self.root, "binary": self.binary, "output": self.output,
                   "revision": self.revision, "receipt_path": self.receipt,
-                  "licenses": self.licenses, "required_licenses": ["Goose-LICENSE"],
+                  "licenses": self.licenses, "required_licenses": ["LICENSE", "NOTICE"],
                   "flatten": self.flatten, "wings": self.wings}
         values.update(overrides)
         return package.build_package(**values)
@@ -87,7 +88,7 @@ class PackageTests(unittest.TestCase):
         """Verify that inventory checksums modes and candidate provenance."""
         manifest = self.build()
         expected = {*package.RUNTIME_FILES, "scripts/verify-live-trust.py", "bin/swan", "bin/eggshell", "bin/swan-flatten", "bin/spread-wings",
-                    "BUILD-RECEIPT.json", "licenses/Goose-LICENSE",
+                    "BUILD-RECEIPT.json", "licenses/LICENSE", "licenses/NOTICE",
                     "skills/swan-code-check/SKILL.md", "skills/swan-code-check/fixture/sec.py"}
         with tarfile.open(self.output / package.ARCHIVE) as archive:
             self.assertEqual(set(archive.getnames()), expected | {package.MANIFEST})
@@ -276,6 +277,18 @@ class PackageTests(unittest.TestCase):
         other = self.base / "second export"
         self.build(output=other)
         self.assertEqual((self.output / package.ARCHIVE).read_bytes(), (other / package.ARCHIVE).read_bytes())
+
+    def test_no_goose_sources_required_for_build_or_package(self):
+        """Verify that Goose core sources and lsp submodule are retired."""
+        repo = Path(__file__).resolve().parents[1]
+        goose_files = sorted(p.name for p in (repo / "src").glob("*.goose"))
+        self.assertEqual(goose_files, [], f"unexpected Goose core files present: {goose_files}")
+        self.assertFalse((repo / "lsp" / "native" / "proc.c").exists(), "lsp submodule source files still present")
+        self.assertFalse((repo / "lsp" / "LICENSE").exists(), "lsp submodule LICENSE still present")
+        self.assertNotIn('[submodule "lsp"]', (repo / ".gitmodules").read_text())
+        self.assertFalse((repo / "rust" / "src" / "bin" / "port-trees.rs").exists())
+        build_rs = (repo / "rust" / "build.rs").read_text()
+        self.assertNotIn("src/swan.goose", build_rs)
 
 
 if __name__ == "__main__":

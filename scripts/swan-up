@@ -2,11 +2,11 @@
 # swan-up: one command to build, install or update Swan, and connect agents.
 #
 #   swan-up pack    [--repo DIR] [--ref REF] [--out DIR]
-#       On a machine with the Goose compiler: clean-build REF in a private
+#       On a machine with Rust (cargo): clean-build REF in a private
 #       worktree, write a build receipt and export a package folder
 #       (archive, install.py, package_support.py, checksums, receipt, swan-up).
 #   swan-up install --dist DIR [--root DIR] [--maps DIR] [--profile P]
-#                   [--agents claude,pi,hermes] [--pi-dir DIR] [--trust-from FILE]
+#                   [--agents claude,pi,hermes,omp,codex] [--pi-dir DIR] [--trust-from FILE]
 #       On any Linux x86-64 box: install that package into a NEW versioned
 #       prefix ROOT/versions/<rev>, carry over trust decisions, switch
 #       ROOT/current to it, link ~/.local/bin/swan, register the Swan MCP for
@@ -44,10 +44,8 @@ cmd_pack() {
     --repo) repo="$2"; shift 2;; --ref) ref="$2"; shift 2;; --out) out="$2"; shift 2;;
     *) die "pack: unknown option $1";; esac; done
   [ -n "$repo" ] || repo="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-  # Absolute: the build runs in its own worktree, where a relative path to the Goose compiler points nowhere.
+  # Absolute: the build runs in its own worktree, where relative paths point nowhere.
   repo="$(cd "$repo" && pwd)" || die "pack: no folder $repo"
-  local goose="${GOOSE:-$repo/.tools/goose/goose-v2026.3-linux-x64/goose}"
-  [ -x "$goose" ] || die "pack needs the Goose compiler (set GOOSE=...); not found at $goose"
   local rev; rev="$(git -C "$repo" rev-parse --verify "$ref^{commit}")" || die "unknown ref $ref"
   local short="${rev:0:12}"
   local work="$out/work-$short" dist="$out/swan-$short"
@@ -68,11 +66,10 @@ cmd_pack() {
     git -C "$repo" worktree add --detach "$src" "$rev" >/dev/null
   fi
   ( cd "$src"
-    # The pinned parts: goose-lsp (compiled in) and Spread-Wings (its own
-    # program, shipped beside swan). From the checkout's own copies when it
-    # has them, so a pack needs no network.
+    # The pinned parts: Spread-Wings (its own program, shipped beside swan).
+    # From the checkout's own copy when it has it, so a pack needs no network.
     local sub
-    for sub in lsp wings; do
+    for sub in wings; do
       if [ -d "$repo/$sub/.git" ] || [ -f "$repo/$sub/.git" ]; then
         git -c protocol.file.allow=always -c "submodule.$sub.url=$repo/$sub" submodule update --init "$sub" >/dev/null
       else
@@ -80,21 +77,23 @@ cmd_pack() {
       fi
     done
     mkdir -p .tools
+    if [ ! -d .tools/treesitter ] && [ -d "$repo/.tools/treesitter" ]; then
+      cp -a "$repo/.tools/treesitter" .tools/treesitter
+    fi
     if [ ! -d .tools/goose-home ]; then
       if [ -d "$repo/.tools/goose-home/pkg" ]; then
         mkdir -p .tools/goose-home && cp -a "$repo/.tools/goose-home/pkg" .tools/goose-home/pkg
       else mkdir -p .tools/goose-home; fi
     fi
     say "building $short (log: $work/build.log)"
-    GOOSE="$goose" GOOSE_HOME="$src/.tools/goose-home" bash scripts/build.sh > "$work/build.log" 2>&1 \
+    bash scripts/build.sh > "$work/build.log" 2>&1 \
       || { tail -20 "$work/build.log" >&2; die "build failed"; }
     [ -z "$(git status --porcelain --untracked-files=no)" ] || die "build changed tracked files"
   )
-  python3 - "$src" "$rev" "$goose" "$work" <<'PY'
-import hashlib, json, platform, subprocess, sys
-src, rev, goose, work = sys.argv[1:]
+  python3 - "$src" "$rev" "$work" <<'PY'
+import hashlib, json, os, platform, subprocess, sys
+src, rev, work = sys.argv[1:]
 h = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
-import os
 flatten = f"{src}/bin/swan-flatten"
 wings = f"{src}/bin/spread-wings"
 json.dump({
@@ -102,31 +101,35 @@ json.dump({
   "binary_sha256": h(f"{src}/bin/swan"),
   "flatten_sha256": h(flatten) if os.path.isfile(flatten) else None,
   "wings_sha256": h(wings) if os.path.isfile(wings) else None,
-  "goose_binary_sha256": h(goose),
+  "rustc": subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip(),
+  "cargo": subprocess.run(["cargo", "--version"], capture_output=True, text=True).stdout.strip(),
   "gcc": subprocess.run(["gcc", "--version"], capture_output=True, text=True).stdout.splitlines()[0],
   "system": platform.platform(), "libc": list(platform.libc_ver()),
   "submodules": subprocess.run(["git", "-C", src, "submodule", "status"], capture_output=True, text=True).stdout.strip(),
-  "build_command": f"GOOSE={goose} GOOSE_HOME={src}/.tools/goose-home bash scripts/build.sh",
+  "build_command": "bash scripts/build.sh",
   "build_log": f"{work}/build.log",
 }, open(f"{work}/build-receipt.json", "w"), indent=1)
 PY
-  # Third-party notices for what is compiled in or shipped beside: Goose,
-  # goose-sqlite (SQLite), goose-treesitter (tree-sitter and grammars),
-  # goose-lsp and Spread-Wings.
+  # Third-party notices for what is compiled in or shipped beside: Swan's
+  # LICENSE/NOTICE, tree-sitter and grammars, Spread-Wings, and Rust crates.
   local lic="$work/licenses"; rm -rf "$lic"; mkdir -p "$lic"
-  local gdir; gdir="$(dirname "$goose")"
-  cp "$gdir/LICENSE" "$lic/Goose-LICENSE"
-  [ -d "$gdir/licenses" ] && for f in "$gdir"/licenses/*; do [ -f "$f" ] && cp "$f" "$lic/Goose-$(basename "$f")"; done
-  cp "$src/lsp/LICENSE" "$lic/goose-lsp-LICENSE"
+  cp "$src/LICENSE" "$lic/LICENSE"
+  cp "$src/NOTICE" "$lic/NOTICE"
   cp "$src/wings/LICENSE" "$lic/spread-wings-LICENSE"
-  local pkg
-  for pkg in goose-sqlite goose-treesitter; do
-    local d; d="$(ls -d "$src/.tools/goose-home/pkg/github.com/shetautnetjer/$pkg"/*/ 2>/dev/null | head -1)"
-    [ -n "$d" ] && [ -f "$d/LICENSE" ] && cp "$d/LICENSE" "$lic/$pkg-LICENSE"
-  done
-  find "$src/.tools/goose-home/pkg" -path '*tree-sitter*' -iname 'LICENSE*' -type f 2>/dev/null | while read -r f; do
-    cp "$f" "$lic/$(echo "${f#$src/.tools/goose-home/pkg/}" | tr '/' '_')"; done
-  # Compiled-in Rust crates for swan-flatten and Spread-Wings bring their own
+  local ts_dir=""
+  if [ -d "$src/.tools/treesitter" ]; then
+    ts_dir="$src/.tools/treesitter"
+  else
+    ts_dir="$(ls -d "$src/.tools/goose-home/pkg/github.com/shetautnetjer/goose-treesitter"/*/ 2>/dev/null | head -1)"
+  fi
+  if [ -n "$ts_dir" ]; then
+    [ -f "$ts_dir/LICENSE" ] && cp "$ts_dir/LICENSE" "$lic/goose-treesitter-LICENSE"
+    find "$ts_dir" -iname 'LICENSE*' -type f 2>/dev/null | while read -r f; do
+      rel="${f#$ts_dir/}"
+      [ "$rel" = "LICENSE" ] || cp "$f" "$lic/treesitter-$(echo "$rel" | tr '/' '_')"
+    done
+  fi
+  # Compiled-in Rust crates for swan, swan-flatten, and Spread-Wings bring their own
   # license files.
   collect_rust_licenses() {
     local crate_dir="$1" label="$2"
@@ -143,6 +146,9 @@ for p in json.load(sys.stdin)["packages"]:
             shutil.copyfile(os.path.join(d, f), os.path.join(lic, "rust-%s-%s-%s" % (p["name"], p["version"], f)))
 ' "$lic" || say "warning: could not collect Rust crate licenses for $label"
   }
+  if [ -f "$src/rust/Cargo.toml" ]; then
+    collect_rust_licenses "$src/rust" "swan"
+  fi
   if [ -f "$src/bin/spread-wings" ] && [ -f "$src/wings/Cargo.toml" ]; then
     collect_rust_licenses "$src/wings" "spread-wings"
   fi
@@ -156,7 +162,7 @@ for p in json.load(sys.stdin)["packages"]:
   fi
   python3 "$src/scripts/package.py" --binary "$src/bin/swan" --output "$dist.partial" \
     --source-revision "$rev" --build-receipt "$work/build-receipt.json" \
-    --licenses "$lic" --require-license Goose-LICENSE "${flatten_args[@]}" \
+    --licenses "$lic" --require-license LICENSE --require-license NOTICE "${flatten_args[@]}" \
     --wings "$src/bin/spread-wings" >/dev/null
   cp "$work/build-receipt.json" "$dist.partial/"
   cp "$src/scripts/swan-up" "$dist.partial/swan-up"
@@ -228,7 +234,149 @@ connect_hermes() {  # connect_hermes <binary> <maps> <root>
       say "WARNING: Hermes ($name): could not enable the swan plugin; run: hermes -p $name plugins enable swan"; SWAN_UP_WARN=1; continue
     fi
     if HERMES_HOME="$d" "$hermes" mcp list 2>/dev/null | grep -q '^ *swan '; then
-      say "Hermes ($name): plugin swan updated; its MCP server was already registered"
+      local rc=0
+      python3 - "$d/config.yaml" "$1" "$2" <<'PY' || rc=$?
+import os, re, sys
+
+cfg_path, new_cmd, new_maps = sys.argv[1:]
+lines = open(cfg_path, encoding="utf-8").read().splitlines(keepends=True)
+want_args = ["serve", "--maps", new_maps]
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" "))
+
+def parse_inline_list(raw):
+    raw = raw.strip()
+    if not (raw.startswith("[") and raw.endswith("]")):
+        return None
+    inner = raw[1:-1].strip()
+    if not inner:
+        return []
+    out = []
+    for part in inner.split(","):
+        p = part.strip().strip('"').strip("'")
+        out.append(p)
+    return out
+
+mcp_idx = None
+for i, line in enumerate(lines):
+    s = line.strip()
+    if indent_of(line) == 0 and s == "mcp_servers:":
+        mcp_idx = i
+        break
+if mcp_idx is None:
+    sys.exit(10)
+
+swan_idx = None
+swan_indent = None
+for i in range(mcp_idx + 1, len(lines)):
+    s = lines[i].strip()
+    if not s or s.startswith("#"):
+        continue
+    ind = indent_of(lines[i])
+    if ind == 0:
+        break
+    if s == "swan:":
+        swan_idx = i
+        swan_indent = ind
+        break
+if swan_idx is None:
+    sys.exit(10)
+
+end_idx = len(lines)
+for i in range(swan_idx + 1, len(lines)):
+    s = lines[i].strip()
+    if not s or s.startswith("#"):
+        continue
+    if indent_of(lines[i]) <= swan_indent:
+        end_idx = i
+        break
+
+child_indent = None
+cur_cmd = None
+cur_args = None
+cmd_span = None
+args_span = None
+
+i = swan_idx + 1
+while i < end_idx:
+    line = lines[i]
+    s = line.strip()
+    if not s or s.startswith("#"):
+        i += 1
+        continue
+    ind = indent_of(line)
+    if child_indent is None:
+        child_indent = ind
+    if ind == child_indent:
+        if s.startswith("command:"):
+            cur_cmd = s.split(":", 1)[1].strip().strip('"').strip("'")
+            cmd_span = (i, i + 1)
+        elif s.startswith("args:"):
+            rest = s.split(":", 1)[1].strip()
+            inline = parse_inline_list(rest)
+            if inline is not None:
+                cur_args = inline
+                args_span = (i, i + 1)
+            else:
+                items = []
+                j = i + 1
+                while j < end_idx:
+                    sj = lines[j].strip()
+                    if not sj or sj.startswith("#"):
+                        j += 1
+                        continue
+                    if indent_of(lines[j]) <= child_indent:
+                        break
+                    if sj.startswith("- "):
+                        items.append(sj[2:].strip().strip('"').strip("'"))
+                    j += 1
+                cur_args = items
+                args_span = (i, j)
+                i = j
+                continue
+    i += 1
+
+if cur_cmd == new_cmd and cur_args == want_args:
+    sys.exit(10)
+
+pad = " " * (child_indent if child_indent is not None else swan_indent + 2)
+new_cmd_lines = [f"{pad}command: {new_cmd}\n"]
+new_args_lines = [
+    f"{pad}args:\n",
+    f"{pad}  - serve\n",
+    f"{pad}  - --maps\n",
+    f"{pad}  - {new_maps}\n",
+]
+
+# Rebuild the swan block preserving all other keys (e.g. enabled, disabled_tools).
+rebuilt = []
+for idx in range(swan_idx + 1, end_idx):
+    if cmd_span and cmd_span[0] <= idx < cmd_span[1]:
+        if idx == cmd_span[0]:
+            rebuilt.extend(new_cmd_lines)
+        continue
+    if args_span and args_span[0] <= idx < args_span[1]:
+        if idx == args_span[0]:
+            rebuilt.extend(new_args_lines)
+        continue
+    rebuilt.append(lines[idx])
+if cmd_span is None:
+    rebuilt = new_cmd_lines + rebuilt
+if args_span is None:
+    rebuilt = new_args_lines + rebuilt
+
+out_lines = lines[:swan_idx + 1] + rebuilt + lines[end_idx:]
+tmp = cfg_path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.writelines(out_lines)
+os.replace(tmp, cfg_path)
+PY
+      if [ "$rc" -eq 0 ]; then
+        say "Hermes ($name): plugin swan updated; MCP server swan now launches: $1 serve --maps $2"
+      else
+        say "Hermes ($name): plugin swan updated; its MCP server was already registered"
+      fi
     elif printf 'Y\n' | HERMES_HOME="$d" "$hermes" mcp add swan --command "$1" --args serve --maps "$2" >/dev/null 2>&1; then
       say "Hermes ($name): plugin swan enabled; MCP server swan launches: $1 serve --maps $2"
     else
@@ -251,6 +399,32 @@ tmp = path + ".tmp"; json.dump(data, open(tmp, "w"), indent=2); os.replace(tmp, 
 PY
   say "pi ($dir/mcp.json) now launches: $1 serve --maps $2"
   install_skill "$PREFIX/skills/swan-code-check" "$dir/skills"
+}
+
+connect_omp() {     # connect_omp <binary> <maps>
+  local cfg="$HOME/.omp/agent/mcp.json"
+  mkdir -p "$(dirname "$cfg")"
+  if [ -f "$cfg" ]; then local b; b="$(backup_dir)"; mkdir -p "$b"; cp "$cfg" "$b/omp-mcp.json"; fi
+  python3 - "$cfg" "$1" "$2" <<'PY'
+import json, os, sys
+path, binary, maps = sys.argv[1:]
+data = json.load(open(path)) if os.path.exists(path) else {}
+data.setdefault("mcpServers", {})["swan"] = {"command": binary, "args": ["serve", "--maps", maps]}
+tmp = path + ".tmp"; json.dump(data, open(tmp, "w"), indent=2); os.replace(tmp, path)
+PY
+  say "omp ($cfg) now launches: $1 serve --maps $2"
+}
+
+connect_codex() {   # connect_codex <binary> <maps>
+  local codex; codex="$(command -v codex || true)"
+  [ -n "$codex" ] || { say "codex not found on PATH; skipped Codex"; return 0; }
+  "$codex" mcp remove swan >/dev/null 2>&1 || true
+  if "$codex" mcp add swan -- "$1" serve --maps "$2" >/dev/null 2>&1; then
+    say "Codex now launches: $1 serve --maps $2"
+  else
+    say "WARNING: could not register Swan in Codex"
+    SWAN_UP_WARN=1
+  fi
 }
 
 smoke_mcp() {       # prove an MCP client can start this Swan and list its tools
@@ -292,7 +466,7 @@ PY
 
 cmd_install() {
   local dist="" root="$ROOT_DEFAULT" maps="" profile="python-typescript" agents="claude,pi,hermes"
-  local pidir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" trust_from="" langs="${SWAN_LANGS:-c,java,rust,go}"
+  local pidir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" trust_from="" langs="${SWAN_LANGS:-c,java,rust,go,game,php}"
   while [ $# -gt 0 ]; do case "$1" in
     --dist) dist="$2"; shift 2;; --root) root="$2"; shift 2;; --maps) maps="$2"; shift 2;;
     --profile) profile="$2"; shift 2;; --agents) agents="$2"; shift 2;;
@@ -348,10 +522,18 @@ cmd_install() {
   if [ -e "$HOME/.local/bin/swan" ] && [ ! -L "$HOME/.local/bin/swan" ]; then
     local b; b="$(backup_dir)"; mkdir -p "$b"; mv "$HOME/.local/bin/swan" "$b/"; fi
   ln -sfn "$bin" "$HOME/.local/bin/swan"
+  local wings_bin="$root/current/bin/spread-wings"
+  if [ -e "$wings_bin" ]; then
+    if [ -e "$HOME/.local/bin/spread-wings" ] && [ ! -L "$HOME/.local/bin/spread-wings" ]; then
+      local b; b="$(backup_dir)"; mkdir -p "$b"; mv "$HOME/.local/bin/spread-wings" "$b/"; fi
+    ln -sfn "$wings_bin" "$HOME/.local/bin/spread-wings"
+  fi
   say "active: ${rev:0:12} (swan on PATH -> $bin); maps in $maps"
   case ",$agents," in *,claude,*) connect_claude "$bin" "$maps";; esac
   case ",$agents," in *,pi,*) connect_pi "$bin" "$maps" "$pidir";; esac
   case ",$agents," in *,hermes,*) connect_hermes "$bin" "$maps" "$root";; esac
+  case ",$agents," in *,omp,*) connect_omp "$bin" "$maps";; esac
+  case ",$agents," in *,codex,*) connect_codex "$bin" "$maps";; esac
   cmd_status --root "$root"
   [ -z "${SWAN_UP_WARN:-}" ] || { say "finished with warnings (see above)"; exit 3; }
 }

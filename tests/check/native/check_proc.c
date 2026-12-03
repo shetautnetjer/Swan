@@ -1,8 +1,6 @@
-/* swan-check's process helpers: goose-lsp's pipes (lsp/native/proc.c,
-   included whole so its process struct is in reach) plus one function the
-   tests need and goose-lsp does not have: closing a server and learning its
-   exit code. goose-lsp itself is unchanged. */
-#include "../../../lsp/native/proc.c"
+/* swan-check's process helpers: vendored proc.c (originally from goose-lsp)
+   plus one function the tests need: closing a server and learning its exit code. */
+#include "proc.c"
 
 /* Like proc_close: closes stdin and gives the program grace_ms to exit.
    Returns its exit code, or -1 if it had to be killed or died by a signal. */
