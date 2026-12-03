@@ -642,6 +642,37 @@ scripts/port-map.sh      stage 4's comparison for `swan map`, as far as it is ca
 scripts/port-prove-map.py  that comparison seen failing: copies of the Rust program broken on purpose, each to be caught
 ```
 
+## Works with
+
+Four repositories of one owner make one project, and Swan is one of them. Swan is
+the one for source code: it gives an agent an IDE's understanding of it. What
+is wired between Swan and the other three, as of 2026-12-03:
+
+| Repo | What it is | Wired to this repo today |
+|---|---|---|
+| [Spread-Wings](https://github.com/shetautnetjer/spread-wings) | The broad graph of a repository, from syntax alone | Wired. It is the `wings/` submodule (`.gitmodules`), pinned to a commit on its main. `scripts/build.sh` builds it as `bin/spread-wings`; `src/wings.goose` and `src/survey.goose` ask it. Who does what: [docs/wings-and-swan.md](docs/wings-and-swan.md) |
+| GREED (private) | For built things: binaries, libraries, packages | Wired, one narrow link, outside the tools agents ask. `spaces/profiles/re-qemu.json` leaves the package and tool list of a reverse-engineering VM to a manifest it expects in GREED. `scripts/swan-space build-profile re-qemu` looks for that file at the path in `SWAN_GREED_MANIFEST`, then in a GREED checkout beside this one, then in one fixed folder under the home directory, and stops when it is in none. The same script lets checkpoints named `greed-re-*` be replaced. No other file here names GREED, and no plan for more is written in this repo |
+| ADI-SWE (private) | The unifier. By the owner's decision it is to be plug-ins and tool sets that any agent harness loads, not a harness of its own. As of 2026-12-03 none of that is built on its main branch | Nothing yet. No file in this repo reads from it or writes to it |
+
+Planned with Spread-Wings, in the order written in
+[docs/wings-and-swan.md](docs/wings-and-swan.md) ("Order of what comes
+next", agreed 2026-11-18, before `wings/` moved to the Rust Spread-Wings): the rest of the watcher's job, more of Swan read from the survey, and
+more languages. ADI-SWE is to hold the shared record shapes, a checker of
+record format, and the plan for running work inside sandbox machines made
+with `cua`. Swan runs its own suite in such a machine today
+(`scripts/space-test.sh`), but that is Swan's own script and does not go
+through ADI-SWE. An idea of the owner, not decided and not built: ADI-SWE
+would pin Swan, GREED and Spread-Wings each at a commit, the way Swan pins
+Spread-Wings.
+
+In motion here: Swan is being rewritten in Rust (`rust/`,
+[docs/rust-port.md](docs/rust-port.md)). As of the [STATUS.md](STATUS.md) entry of 2026-12-02T16:45Z, the Goose
+program is still what `scripts/build.sh` builds as `bin/swan`
+([HANDOFF.md](HANDOFF.md), "State"). `wings/` moved to the Rust
+Spread-Wings on 2026-12-01 (STATUS.md, 2026-12-01T22:15Z); HANDOFF.md and
+docs/rust-port.md still describe the pin from before that and have not been
+brought up to date.
+
 ## License
 
 MIT (`LICENSE`). The vendored SQLite is public domain; see `NOTICE`.

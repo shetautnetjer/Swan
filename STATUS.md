@@ -3708,3 +3708,17 @@ Verified in `swan-test-v4` microVM:
 - `SWAN_SERVE_BIN=build/rust/release/swan python3 -m unittest tests/test_serve_restart.py`: 3/3 passed (was 3/3 RED before fix).
 - Self-reexec switch time (`ping` -> `notifications/tools/list_changed` -> `find_symbol` on `fixtures/tiny-py`): 5-trial median `1.82 ms` (`[1.63, 1.68, 1.82, 1.87, 1.89]`, `<= 500 ms`, zero lost piped requests).
 - Limits: `tests/test_serve_restart.py` `setUp` still invokes `bin/swan map` so `swan_home()` resolves `tools/` and `.tools/` when `SWAN_SERVE_BIN` points to `build/rust/release/swan`.
+
+## 2026-12-03T23:59Z: README says what Swan works with
+
+What was missing: the README did not say where Swan sits among the owner's four repositories (Swan, GREED, Spread-Wings, ADI-SWE) or what is wired between them. A reader could not tell a link that runs from a plan.
+
+What changed: README.md only, a new section "Works with" before "License". No code. For each of the other three it says wired, planned or nothing yet, and names the file that shows it. The two private repositories are named without a link.
+
+Checked, each claim against the file it names, by reading (nothing was built or run):
+- Spread-Wings: `.gitmodules` (the `wings` submodule and its URL), the gitlink `78510a0`, `scripts/build.sh` lines 21 to 30 (builds `bin/spread-wings`), `src/wings.goose`, `src/survey.goose`, docs/wings-and-swan.md ("Order of what comes next"), and the entry of 2026-12-01T22:15Z here (the pin moved to the Rust Spread-Wings, on its main).
+- GREED: `spaces/profiles/re-qemu.json` (`delegate_manifest`, `SWAN_GREED_MANIFEST`) and `scripts/swan-space` (`resolve_profile`, `build-profile`). A search of the repo for the name found it only there, in `tests/test_swan_space.py` and in the entry of 2026-12-01T21:31Z here.
+- ADI-SWE: a search of the repo found no file that names it.
+- In motion: HANDOFF.md ("`scripts/build.sh` still ships the Goose binary until `P1-15`"), `scripts/build.sh`, and the last entry here before this one, 2026-12-02T16:45Z.
+
+Limits: what GREED and ADI-SWE are, that they are private, and what ADI-SWE is to hold come from the lead of this session, not from files in this repo; they were not checked here. Whether Spread-Wings' own main still holds `78510a0` was not checked (no network). HANDOFF.md ("Also open") and docs/rust-port.md (lines 99 to 101) still say `wings/` points at Spread-Wings from before its Rust port and that `scripts/build.sh` builds it with Goose; the entry of 2026-12-01T22:15Z says the pin was moved. Neither file was touched, and the new section says so. The README's opening note on the port is also older than the latest entries here. That four repositories make one project is the owner's word, not a file here. `scripts/swan-space` has no line in the README's Layout; that is its own change.
