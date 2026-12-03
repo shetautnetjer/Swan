@@ -278,6 +278,18 @@ class PackageTests(unittest.TestCase):
         self.build(output=other)
         self.assertEqual((self.output / package.ARCHIVE).read_bytes(), (other / package.ARCHIVE).read_bytes())
 
+    def test_no_goose_sources_required_for_build_or_package(self):
+        """Verify that Goose core sources and lsp submodule are retired."""
+        repo = Path(__file__).resolve().parents[1]
+        goose_files = sorted(p.name for p in (repo / "src").glob("*.goose"))
+        self.assertEqual(goose_files, [], f"unexpected Goose core files present: {goose_files}")
+        self.assertFalse((repo / "lsp" / "native" / "proc.c").exists(), "lsp submodule source files still present")
+        self.assertFalse((repo / "lsp" / "LICENSE").exists(), "lsp submodule LICENSE still present")
+        self.assertNotIn('[submodule "lsp"]', (repo / ".gitmodules").read_text())
+        self.assertFalse((repo / "rust" / "src" / "bin" / "port-trees.rs").exists())
+        build_rs = (repo / "rust" / "build.rs").read_text()
+        self.assertNotIn("src/swan.goose", build_rs)
+
 
 if __name__ == "__main__":
     unittest.main()

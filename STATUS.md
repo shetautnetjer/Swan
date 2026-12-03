@@ -3717,3 +3717,12 @@ Verified in `swan-test-v4` microVM:
 - `scripts/space-test.sh` (full suite): exit 0 (`58/58` `mcp`+`maps`, `336/336` remaining `bin/swan-check` suites, 4 shell suites, `96/96` Python tests incl. `test_swan_up_hermes.py`, `170/170` Rust tests + `12` ignored).
 - Live `GOOSE=/nonexistent scripts/swan-up pack` -> `scripts/swan-up install --agents pi --no-langs`: `doctor --profile python-typescript` ready (`387 ms`), `smoke_mcp` (`28` tools), `selftest.py` (`24/24`), and `bin/spread-wings` symlinked.
 - Perf (`fixtures/tiny-ts`, 5 trials): cold `swan serve` initialize median `1.02 ms` (`[0.92, 1.01, 1.02, 1.1, 1.85]`), `find_symbol` median `0.37 ms` (`[0.32, 0.36, 0.37, 0.46, 0.55]`); clean `cargo build --release --locked --manifest-path rust/Cargo.toml` `40,674 ms` (`4` binaries).
+
+## 2026-12-02T18:06Z: retire Goose `src/*.goose`, `lsp/` submodule, and port-prover scripts (`P1-16`)
+
+Retired the dual-maintenance Goose core: removed `src/*.goose`, `src/swan.build`, the `lsp/` submodule (`.gitmodules` + gitlink), `scripts/port-*.{sh,py,goose}`, `rust/src/bin/port-{trees,json,sort}.rs`, and the `port-*` `[[bin]]` entries from `rust/Cargo.toml`. Vendored `lsp/native/proc.c` (with its MIT copyright header) into `tests/check/native/proc.c` and updated `tests/check/native/check_proc.c` to `#include "proc.c"` so the dev-only `bin/swan-check` runner continues to build cleanly (`native/swan_sys.c` kept intact). Removed remaining `lsp/` references from `scripts/swan-up`, updated `PROJECT.md` and `HANDOFF.md`, and added `tests/test_package.py::test_no_goose_sources_required_for_build_or_package`.
+
+Verified in `swan-test-v4` microVM:
+- `scripts/space-test.sh` (full suite): exit 0 (`58/58` `mcp`+`maps`, `336/336` remaining `bin/swan-check` suites, 4 shell suites, `97/97` Python tests incl. `test_no_goose_sources_required_for_build_or_package`, `170/170` Rust tests + `12` ignored).
+- Live `GOOSE=/nonexistent scripts/swan-up pack` succeeded cleanly with no `src/*.goose` and no `lsp/` submodule.
+- Clean `cargo build --release --locked --manifest-path rust/Cargo.toml`: `41,069 ms` (`0` warnings, `1` binary `swan`, down from `4` binaries in `P1-15`).

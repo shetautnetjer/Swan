@@ -29,9 +29,8 @@ plain words, with numbers before and after.
 | What Swan is and every command and tool | [README.md](README.md) |
 | How the parts fit | [docs/modular-design.md](docs/modular-design.md) |
 | Swan and Spread-Wings | [docs/wings-and-swan.md](docs/wings-and-swan.md) |
-| The program | `src/*.goose`, `native/`, `lsp/` (submodule), `wings/` (submodule) |
-| The port to Rust (branch `rust`) | [docs/rust-port.md](docs/rust-port.md), `rust/`, [HANDOFF.md](HANDOFF.md) |
-| Checks | `tests/check/*_suite.goose`, `tests/*.py`, run by `scripts/space-test.sh` |
+| The program | `rust/`, `native/`, `wings/` (submodule), `eggshell/` |
+| Checks | `tests/check/*_suite.goose` (dev-only), `tests/*.py`, `rust/tests/*.rs`, run by `scripts/space-test.sh` |
 | The skill agents use to ask Swan | `skills/swan-code-check/` |
 
 ## Work in progress

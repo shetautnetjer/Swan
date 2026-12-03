@@ -18,8 +18,8 @@ The stages as they were drawn, what was judged and how are in
 ## State
 | | |
 |---|---|
-| Branch | `rust-stack-on-main` integrates `rust-broke-reasons` (`3f4f590`, incl. `#84` and `#86`) onto `main` (`ba6868e`) with `#85` `trust.txt` parity and `scripts/test.sh` path hygiene. `scripts/build.sh` still ships the Goose binary until `P1-15`. |
-| What ships | The Goose program, unchanged. `rust/` is the port |
+| Branch | `chore/retire-goose-core` (stacked on `build/ship-rust-swan` -> `rust-serve-reexec`). Goose core (`src/*.goose`, `src/swan.build`, `lsp/` submodule, `scripts/port-*`, `rust/src/bin/port-*`) is retired; Rust `rust/` is the single source of truth. |
+| What ships | Rust `bin/swan` (`rust/`), `bin/spread-wings` (`wings/`), `bin/swan-flatten` (`native/swan-flatten/`), `bin/eggshell` (`eggshell/`). `tests/check/*.goose` (`bin/swan-check`) remains dev-only until ported. |
 | Stage 0 | Done: 47 of 47 wrong calls answered as the Goose build answers them |
 | Stage 1, the store | Done: `index`, `refresh` and 13 of the 14 `query` kinds. The same tables, refusals, staleness and answers as the Goose build `fb8df2a4c199` on four trial repos (STATUS.md has the counts) |
 | Stage 2, planning | Done and on main (#76, merged 2026-11-20 on the owner's word): `cargo-projects`, `gradle-tasks`, `plan-python`. STATUS.md has the counts |
