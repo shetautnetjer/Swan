@@ -652,7 +652,7 @@ is wired between Swan and the other three, as of 2026-12-03:
 |---|---|---|
 | [Spread-Wings](https://github.com/shetautnetjer/spread-wings) | The broad graph of a repository, from syntax alone | Wired. It is the `wings/` submodule (`.gitmodules`), pinned to a commit on its main. `scripts/build.sh` builds it as `bin/spread-wings`; `src/wings.goose` and `src/survey.goose` ask it. Who does what: [docs/wings-and-swan.md](docs/wings-and-swan.md) |
 | GREED (private) | For built things: binaries, libraries, packages | Wired, one narrow link, outside the tools agents ask. `spaces/profiles/re-qemu.json` leaves the package and tool list of a reverse-engineering VM to a manifest it expects in GREED. `scripts/swan-space build-profile re-qemu` looks for that file at the path in `SWAN_GREED_MANIFEST`, then in a GREED checkout beside this one, then in one fixed folder under the home directory, and stops when it is in none. The same script lets checkpoints named `greed-re-*` be replaced. No other file here names GREED, and no plan for more is written in this repo |
-| ADI-SWE (private) | The unifier. By the owner's decision it is to be plug-ins and tool sets that any agent harness loads, not a harness of its own. As of 2026-12-03 none of that is built on its main branch | Nothing yet. No file in this repo reads from it or writes to it |
+| ADI-SWE (private) | The unifier. By the owner's decision it is to be plug-ins and tool sets, not an agent harness of its own; that an existing harness loads them is a proposal, not decided. As of 2026-12-03 none of that is built on its main branch | Nothing yet. No file in this repo reads from it or writes to it |
 
 Planned with Spread-Wings, in the order written in
 [docs/wings-and-swan.md](docs/wings-and-swan.md) ("Order of what comes
@@ -661,7 +661,7 @@ more languages. ADI-SWE is to hold the shared record shapes, a checker of
 record format, and the plan for running work inside sandbox machines made
 with `cua`. Swan runs its own suite in such a machine today
 (`scripts/space-test.sh`), but that is Swan's own script and does not go
-through ADI-SWE. An idea of the owner, not decided and not built: ADI-SWE
+through ADI-SWE. An idea the owner raised, as the agent that wrote this section read it, not decided and not built: ADI-SWE
 would pin Swan, GREED and Spread-Wings each at a commit, the way Swan pins
 Spread-Wings.
 
