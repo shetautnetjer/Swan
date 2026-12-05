@@ -156,9 +156,15 @@ if [ -z "$runtime_only" ] && [ ! -x .tools/py-tools/bin/ruff ]; then
 fi
 # JetBrains' Kotlin language server (standalone, with its own JBR), for live
 # Kotlin answers. About 1.5 GB unpacked; it keeps its caches in the map's
-# folder (--system-path).
-KLS=271.2085.0
-KLS_SHA256=e398e799027f41749ea33faa57470307d13d40f910961858c7e30adbd778ae08
+# folder (--system-path). Every build of it is a JetBrains pre-release that
+# stops working on a date built into it (its launcher then exits 7), so the
+# pin has to move before that date. 271.2085.0 stopped on 2026-12-03; this
+# one is listed to stop on 2026-12-23 (a third-party list, kotlin.nvim's
+# docs/troubleshooting.md; JetBrains does not publish the dates). New builds:
+# https://github.com/Kotlin/kotlin-lsp/releases, with the sha256 beside each.
+KLS=271.3588.0
+KLS_SHA256=0232cf959ff59e138c7ce2e8665018ca4622cad1088d63aa727e5b4f6ce73717
+KLS_EXPIRES=2026-12-23
 if [ -z "$runtime_only" ] && want java && [ ! -x ".tools/kotlin-lsp/kotlin-server-$KLS/bin/intellij-server" ]; then
   mkdir -p .tools/kotlin-lsp
   tgz=.tools/kotlin-lsp/kotlin-server-$KLS.tar.gz

@@ -3708,3 +3708,13 @@ Verified in `swan-test-v4` microVM:
 - `SWAN_SERVE_BIN=build/rust/release/swan python3 -m unittest tests/test_serve_restart.py`: 3/3 passed (was 3/3 RED before fix).
 - Self-reexec switch time (`ping` -> `notifications/tools/list_changed` -> `find_symbol` on `fixtures/tiny-py`): 5-trial median `1.82 ms` (`[1.63, 1.68, 1.82, 1.87, 1.89]`, `<= 500 ms`, zero lost piped requests).
 - Limits: `tests/test_serve_restart.py` `setUp` still invokes `bin/swan map` so `swan_home()` resolves `tools/` and `.tools/` when `SWAN_SERVE_BIN` points to `build/rust/release/swan`.
+
+## 2026-12-05T00:05Z: move the Kotlin language server to 271.3588.0
+
+What was wrong: live Kotlin answers stopped. In a microVM fork of a work machine holding main (`a6f355a`), `bin/swan-check kotlin` gave 3 passed, 3 failed, each "the kotlin language server did not start", and the whole suite 333 passed, 3 failed. Every JetBrains kotlin-server build is a pre-release that stops on a date built into it; 271.2085.0 is listed by a third party (kotlin.nvim's docs/troubleshooting.md) as stopping on 2026-12-03. JetBrains does not publish the dates, and no switch to turn the stop off was found. A patch that skips the check exists and is not used: it removes a licence check from someone else's software.
+
+What changed: `scripts/fetch-tools.sh` pins 271.3588.0 (released 2026-11-28) with the sha256 JetBrains publishes beside it, adds `KLS_EXPIRES=2026-12-23` (the same third-party list) and a comment on why the pin has to move; `tools/modules.json` starts that build. No code.
+
+Checked, in one microVM fork of the same machine, the same run: on main unchanged, the kotlin suite 3 passed, 3 failed (seen failing first); with the change applied, `SWAN_LANGS=java scripts/fetch-tools.sh` downloaded the build and its sha256 check printed OK; `scripts/build.sh` exit 0; `bin/swan-check kotlin` 6 passed, 0 failed (first diagnostics 19889 ms with the Gradle import, then 243 ms and 171 ms); `scripts/test.sh` 336 passed, 0 failed, exit 0. The fork was a cua microVM made from a checkpoint, not `scripts/space-test.sh`'s machine.
+
+Limits: one run. This build is listed to stop on 2026-12-23, so the pin has to move again before then; nothing checks `KLS_EXPIRES` yet, and Swan still reports an expired server as "did not start", not as expired (exit code 7). Those two are their own changes. The old 271.2085.0 folder is left in `.tools/kotlin-lsp` on machines that had it.
