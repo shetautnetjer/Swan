@@ -662,3 +662,5 @@ MIT (`LICENSE`). The vendored SQLite is public domain; see `NOTICE`.
 
 See `docs/parity-and-languages.md` for a tool-by-tool comparison with Serena
 and what other languages would take.
+
+Run `python3 tests/freshness.py . bin/swan` in the test VM to check how a mapped method is marked when its scan metadata is missing or invalid.

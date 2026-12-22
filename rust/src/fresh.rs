@@ -68,8 +68,12 @@ impl Fresh {
     }
 
     pub fn is_stale(&self, file: &[u8]) -> bool {
-        if !(self.scip_time > 0 && !self.root.is_empty() && !file.is_empty()) {
+        if file.is_empty() {
             return false;
+        }
+        // A nonempty file without a usable revision or root cannot be certified.
+        if self.scip_time <= 0 || self.root.is_empty() {
+            return true;
         }
         let p = [&self.root[..], file].concat();
         let m = sys::mtime_ns(&p);

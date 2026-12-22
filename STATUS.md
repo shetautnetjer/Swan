@@ -3708,3 +3708,7 @@ Verified in `swan-test-v4` microVM:
 - `SWAN_SERVE_BIN=build/rust/release/swan python3 -m unittest tests/test_serve_restart.py`: 3/3 passed (was 3/3 RED before fix).
 - Self-reexec switch time (`ping` -> `notifications/tools/list_changed` -> `find_symbol` on `fixtures/tiny-py`): 5-trial median `1.82 ms` (`[1.63, 1.68, 1.82, 1.87, 1.89]`, `<= 500 ms`, zero lost piped requests).
 - Limits: `tests/test_serve_restart.py` `setUp` still invokes `bin/swan map` so `swan_home()` resolves `tools/` and `.tools/` when `SWAN_SERVE_BIN` points to `build/rust/release/swan`.
+
+## 2026-12-22T02:35Z: fail closed on unknown map freshness
+
+On the bundled tiny-ts map, Store/total lacked a stale warning for six invalid or missing metadata cases. Fresh::is_stale now treats a nonempty file with no usable root or positive scan time as stale. Focused CLI probe on copies of the map went from 2/8 to 8/8 including valid and older timestamps. No scan is triggered by this change. Full microVM suite pending because the checkpoint launcher was unavailable.
