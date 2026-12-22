@@ -1142,3 +1142,6 @@ tasks whose hidden tests pass, tokens, wall time, human interventions (target 0)
 ## 2026-12-01T21:27Z — Host-enforced egress and workspace default-members in `swan-verify`
 
 **What changed:** `scripts/swan-verify` now enforces `cua spaces egress local:<vm> --deny all` on `--offline` runs (failing closed before copying trees into the guest) instead of relying solely on in-guest `ip route blackhole`. `scripts/verify_guest.py` respects `[workspace] default-members`, omits `--all-features` unless `--cargo-all-features` is passed, sets `CARGO_PROFILE_DEV_DEBUG=0` / `CARGO_INCREMENTAL=0`, and skips Python checks when only non-Python files changed and no root Python manifest exists.
+
+## AYA-FOUNDATION-01 · proposed 2026-12-22
+Use read-only Actions to detect missing records. Reviewers assess meaning and freshness against the revision. This preserves human acceptance and avoids treating agent consensus as proof. Revert the workflow change if it interferes with the existing checks.
