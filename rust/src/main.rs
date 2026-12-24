@@ -28,6 +28,7 @@ mod pypatch;
 mod pyplan;
 mod query;
 mod run;
+mod rust_refs;
 mod rustproj;
 mod scip;
 mod seal;

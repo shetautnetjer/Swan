@@ -189,6 +189,7 @@ LIMIT ?2
     let mut text: Vec<u8> = Vec::new();
     let mut starts: Vec<usize> = Vec::new();
     let mut loaded: Vec<u8> = Vec::new();
+    let mut macro_scan = None;
     let mut loaded_stale = false;
     let mut n = 0;
     out.push(b'[');
@@ -266,7 +267,12 @@ LIMIT ?2
             out.push(b'}');
         }
         refs.reset();
-        out.extend_from_slice(b"]}");
+        out.push(b']');
+        if st.col_text(4).ends_with(b".rs") && st.col_text(2) == b"function" {
+            let scan = macro_scan.get_or_insert_with(|| crate::rust_refs::Scan::new(db, fr, pattern));
+            scan.append(limit - k, out);
+        }
+        out.push(b'}');
     }
     out.push(b']');
 }

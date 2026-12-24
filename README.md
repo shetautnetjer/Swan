@@ -727,3 +727,47 @@ and walks the graph. `tests/check_impact.py` independently checks every
 package using forward relaxation. Run it with the Rust binary and Swan's
 complete metadata in the test VM. The Cargo impact workflow checks this
 and the Rust evidence bytes. The paired Rattle proof is checked separately.
+
+### Rust calls in macro arguments
+
+The Rust implementation of `find_referencing_symbols` and `swan query … refs`
+keeps the existing `references` list. For Rust functions it also returns
+`macro_candidates` with one-based line and UTF-16 column, `relative_path`,
+`is_test` and `by_name: true`. These are possible direct calls inside macro
+arguments that have no indexed occurrence at the same position. Verify
+them before editing. A local binding, a namesake or an unexpanded macro
+can mean something else. The caller graph does not gain edges from these
+candidates. Existing references marked `by_name` are also tentative.
+
+`macro_scan` is `checked` for a completed bounded scan or `partial` when
+the result could be incomplete. Broaden source inspection and testing on
+a partial scan. Never skip tests solely because the list is empty. The
+scan inspects up to 256 mapped Rust files, with a 1 MiB per-file limit,
+16 MiB total analysis limit and at most 500 extra sites within the query
+limit. A stale, unreadable, oversized or unparseable candidate file can
+make the scan partial. It cannot resolve aliases, generated code or
+arbitrary macro semantics. No project code is run.
+
+The Rust caller summary also recognizes direct `#[test]` functions in
+ordinary source files. This supplements the existing test path heuristic.
+Custom test attributes and generated tests can still be missed.
+`rust/src/rust_refs.rs` uses the bundled grammar through `treesitter.rs`.
+
+For an optional check on a trusted, revision-bound JSON response, use
+the same pinned Rattle compiler as the Cargo check. Build into a separate
+directory and keep the resulting executable and theorem together.
+
+```bash
+scripts/build-rattle.sh /trusted/rattle /new/refs refs
+python3 scripts/check-reference-gap.py /new/refs/clean < refs.json
+```
+
+The separate project in `integrations/rattle-refs` proves the decision over
+four flags. One Rust function, fresh evidence, a completed scan and no
+uncertain matches yield exit 0. Exit 1 requests wider inspection and exit
+2 means the check was inconclusive. Neither exit should narrow testing.
+A successful decision does not prove coverage or authenticate the input.
+The host must supply the matching executable, build and response.
+Run `tests/check_reference_gate.py` with the refs executable and
+`tests/check_rust_refs.py` with the Rust Swan binary and a fresh map
+database of this checkout's `rust/` directory inside the test VM.
