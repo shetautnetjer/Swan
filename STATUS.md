@@ -3732,3 +3732,9 @@ The isolated Rust binary suite passed 64 tests with 3 ignored after loading
 the tracked language map. The initial VM image lacked two map entries.
 The live Rust and paired Rattle tests passed including 16 predicate rows.
 No full multi-language suite, install, or default server change.
+
+## 2026-12-24T13:44Z Fetch pinned grammar submodules in CI
+
+The first hosted build failed to find tree_sitter/api.h. The runtime and
+several grammars are pinned submodules of the grammar package. Fetch those
+submodules and explicitly check for the header before compiling.
