@@ -193,6 +193,7 @@ GROUP BY o.file, o.start_line ORDER BY o.file, o.start_line LIMIT 200
         &ids,
     );
     let sites = db.prepare_or_die(&sites_sql);
+    let mut inline = crate::rust_refs::InlineTests::default();
     out.push(b',');
     json_key(out, b"callers");
     out.push(b'[');
@@ -210,7 +211,7 @@ GROUP BY o.file, o.start_line ORDER BY o.file, o.start_line LIMIT 200
         push_int(out, st.col_int(9));
         out.push(b',');
         json_key(out, b"is_test");
-        out.extend_from_slice(if is_test_path(&file) { b"true" } else { b"false" });
+        out.extend_from_slice(if is_test_path(&file) || inline.has(db, fr, &file, (st.col_int(5), st.col_int(6))) { b"true" } else { b"false" });
         out.push(b',');
         json_key(out, b"call_sites");
         out.push(b'[');
@@ -248,7 +249,7 @@ GROUP BY o.file, o.start_line ORDER BY o.file, o.start_line LIMIT 200
         files = sum.col_int(1);
     }
     drop(sum);
-    let tf = db.prepare_or_die(b"SELECT DISTINCT def_file FROM temp.callers_found ORDER BY def_file");
+    let tf = db.prepare_or_die(b"SELECT DISTINCT def_file, def_line, def_col FROM temp.callers_found ORDER BY def_file, def_line");
     out.push(b',');
     json_key(out, b"summary");
     out.push(b'{');
@@ -263,10 +264,12 @@ GROUP BY o.file, o.start_line ORDER BY o.file, o.start_line LIMIT 200
     out.push(b',');
     json_key(out, b"test_files");
     out.push(b'[');
+    let mut previous = Vec::new();
     let mut t = 0;
     while tf.step_checked() {
         let file = tf.col_text(0);
-        if is_test_path(&file) {
+        if file != previous && (is_test_path(&file) || inline.has(db, fr, &file, (tf.col_int(1), tf.col_int(2)))) {
+            previous = file.clone();
             if t > 0 {
                 out.push(b',');
             }

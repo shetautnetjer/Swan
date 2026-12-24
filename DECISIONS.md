@@ -1151,3 +1151,9 @@ Use exact Cargo IDs and reverse edges from one supplied resolve graph. Keep
 the CLI read-only and separate from compiler evidence. No database service
 or build is needed to answer a query. Keep Rattle's proof limited to the
 four-field decision and verify graph results independently.
+
+## 2026-12-24T14:18Z Keep unresolved Rust macro calls separate
+
+Add bounded syntax evidence to the reference answer without promoting
+guesses into resolved edges. Inspect more source when evidence is partial.
+Treat the optional four-input Rattle predicate as a routing check only.

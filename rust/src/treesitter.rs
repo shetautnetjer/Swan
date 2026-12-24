@@ -166,10 +166,10 @@ pub fn start(n: &[i32], i: i64) -> i64 {
 pub fn end(n: &[i32], i: i64) -> i64 {
     n[i as usize * R + 3] as i64
 }
-fn row(n: &[i32], i: i64) -> i64 {
+pub fn row(n: &[i32], i: i64) -> i64 {
     n[i as usize * R + 4] as i64
 }
-fn col(n: &[i32], i: i64) -> i64 {
+pub fn col(n: &[i32], i: i64) -> i64 {
     n[i as usize * R + 5] as i64
 }
 pub fn first(n: &[i32], i: i64) -> i64 {
@@ -1009,4 +1009,15 @@ mod fill_template_tests {
         fill_template(b"wrap($X, $$$ARGS, [$$$EMPTY], $UNBOUND)", caps, &mut out);
         assert_eq!(String::from_utf8_lossy(&out), "wrap(foo, 1, 2, [], $UNBOUND)");
     }
+}
+
+// Query the pinned grammar for node kinds instead of hardcoding numeric IDs.
+pub fn rust_kind(name: &str) -> i64 {
+    extern "C" {
+        fn tree_sitter_rust() -> *const std::ffi::c_void;
+        fn ts_language_symbol_for_name(lang: *const std::ffi::c_void, name: *const u8, len: u32, named: bool) -> u16;
+    }
+    // SAFETY: the bundled grammar lives for the process lifetime. The API
+    // reads exactly len bytes and does not retain the name pointer.
+    unsafe { ts_language_symbol_for_name(tree_sitter_rust(), name.as_ptr(), name.len() as u32, true) as i64 }
 }

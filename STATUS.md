@@ -3738,3 +3738,14 @@ No full multi-language suite, install, or default server change.
 The first hosted build failed to find tree_sitter/api.h. The runtime and
 several grammars are pinned submodules of the grammar package. Fetch those
 submodules and explicitly check for the header before compiling.
+
+## 2026-12-24T14:18Z Rust references inside macro arguments
+
+A clean map of Swan's Rust workspace returned two of eleven inspected
+direct calls to affected. The new Rust query keeps those two references
+and reports nine separate syntax candidates. A second check identified
+three inline test callers in two ordinary source files. The Rust binary
+suite passed 67 tests with three ignored. Three additional crates exercised
+namesakes, shadowing and missing calls. A stale file withheld candidates.
+The optional Rattle checker passed 16 Boolean cases, three frame lengths
+and eight report cases. No full multi-language suite or installation.

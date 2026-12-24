@@ -1,0 +1,17 @@
+ghost { from native.Bool use eqb };
+#[total]
+fn no_gap(unique:u8,fresh:u8,scanned:u8,uncertain:u8) -> bool
+    ensures { result ≡ (eqb unique 1 && eqb fresh 1 && eqb scanned 1 && eqb uncertain 0) }
+{
+    (unique == 1) & (fresh == 1) & (scanned == 1) & (uncertain == 0)
+}
+use std::io::Read;
+#[unconfined]
+fn main() {
+    let mut row = [0u8;4];
+    let mut input = std::io::stdin().lock();
+    if input.read_exact(&mut row).is_err() { std::process::exit(2); }
+    let mut more = [0u8;1];
+    if input.read(&mut more).ok() != Some(0) { std::process::exit(2); }
+    if no_gap(row[0],row[1],row[2],row[3]) { println!("1"); } else { println!("0"); }
+}
