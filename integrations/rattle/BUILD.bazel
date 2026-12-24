@@ -1,0 +1,2 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+rattle_binary(name="dispatch",deps=["@rattle//library/std"],proved=True)

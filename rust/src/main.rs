@@ -57,6 +57,8 @@ use util::{die, parse_int, print, split};
 
 const USAGE: &str = "\
 usage: swan map <repo> <out-dir> [--clean]  index or refresh; --clean bypasses all cached output
+       swan cargo-impact <package-id> < cargo-metadata.json  report reverse dependencies for an exact package ID
+       swan check-rattle < cargo.jsonl          emit four gate bytes for the paired Rattle checker
        swan doctor [--profile core|python-typescript] [--json]
        swan check <repo> <out-dir>      run compilers and linters into the map
        swan broke <out-dir> <file>...   errors new in these files since last asked (exit 1 if any; 3 if none but a file could not be asked)
@@ -105,6 +107,9 @@ fn open_db(path: &[u8]) -> (db::Db, fresh::Fresh) {
     (db, fr)
 }
 
+mod rattle;
+mod cargo_impact;
+mod impact;
 fn main() {
     // Arguments are bytes: a path need not be UTF-8.
     let a: Vec<Vec<u8>> = std::env::args_os().map(|s| s.into_vec()).collect();
@@ -256,6 +261,10 @@ fn main() {
         write_stdout(&gradle::gradle_scip_tasks(&walk::Walk::default(), &abs_path(&a[2])));
     } else if cmd == b"cargo-projects" && n == 3 {
         write_stdout(&rustproj::cargo_projects_report(&abs_path(&a[2])));
+    } else if cmd == b"cargo-impact" && n == 3 {
+        exit(cargo_impact::run(&a[2]));
+    } else if cmd == b"check-rattle" && n == 2 {
+        exit(rattle::check());
     } else if cmd == b"check" && n == 4 {
         let mut report: Vec<u8> = Vec::new();
         let ok = checkers::check_main(&a[2], &a[3], &mut report);

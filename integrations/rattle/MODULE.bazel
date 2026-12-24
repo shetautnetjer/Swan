@@ -1,0 +1,2 @@
+module(name = "swan_check")
+bazel_dep(name = "rattle")

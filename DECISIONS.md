@@ -1142,3 +1142,12 @@ tasks whose hidden tests pass, tokens, wall time, human interventions (target 0)
 ## 2026-12-01T21:27Z — Host-enforced egress and workspace default-members in `swan-verify`
 
 **What changed:** `scripts/swan-verify` now enforces `cua spaces egress local:<vm> --deny all` on `--offline` runs (failing closed before copying trees into the guest) instead of relying solely on in-guest `ip route blackhole`. `scripts/verify_guest.py` respects `[workspace] default-members`, omits `--all-features` unless `--cargo-all-features` is passed, sets `CARGO_PROFILE_DEV_DEBUG=0` / `CARGO_INCREMENTAL=0`, and skips Python checks when only non-Python files changed and no root Python manifest exists.
+
+## 2026-12-24T06:18Z SWAN-RUNTIME-01
+Keep the paired check opt-in. Trust the host to bind the build identity and status. Keep the proof limited to the four-field decision.
+
+## 2026-12-24T13:42Z Snapshot-scoped package impact
+Use exact Cargo IDs and reverse edges from one supplied resolve graph. Keep
+the CLI read-only and separate from compiler evidence. No database service
+or build is needed to answer a query. Keep Rattle's proof limited to the
+four-field decision and verify graph results independently.
