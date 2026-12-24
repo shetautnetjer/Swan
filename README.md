@@ -662,3 +662,68 @@ MIT (`LICENSE`). The vendored SQLite is public domain; see `NOTICE`.
 
 See `docs/parity-and-languages.md` for a tool-by-tool comparison with Serena
 and what other languages would take.
+
+### Rust Cargo report check with Rattle (experimental)
+
+In a disposable VM with trusted tools and the existing grammar sources, run
+`cargo build --locked --release --manifest-path rust/Cargo.toml --bin swan`.
+This builds the Rust entry point independently of the default build script.
+The existing build.rs still uses grammar metadata and C sources. No Goose
+executable is needed on this path.
+
+Use `scripts/build-rattle.sh /trusted/rattle /new/output` with Bazel 9.3.1 and
+anthropics/rattle at 3237c1496bb7566637d2bacf51c67d8c984d4e56. The target
+in integrations/rattle/BUILD.bazel uses MODULE.bazel, src/main.rt and
+proofs/Lib.antt. Only the total four-byte decision predicate is proved.
+Pin the resulting executable independently and keep the theorem for review.
+
+Run the following inside a trusted isolated build of the intended target.
+Keep the exit code and report from the same invocation.
+
+```bash
+rc=0
+cargo check --locked --message-format=json >report.jsonl || rc=$?
+scripts/check-rattle.sh /trusted/rust/swan /trusted/clean "$rc" <report.jsonl
+```
+
+The Rust command `swan check-rattle` in rust/src/rattle.rs reads up to 32 MiB
+and emits four bytes for finished, successful, artifact seen and error seen.
+The paired script requires successful Cargo, Rust and Rattle results and an
+exact affirmative line. Exit 1 means rejected and 2 means inconclusive.
+Any nonzero exit withholds approval. The report must be collected by a trusted
+host. This does not authenticate the project, target, toolchain or report,
+verify program behavior or replace running tests. The command never runs a
+mapped repository. See tests/check_rattle.py for the VM regression driver.
+
+### Which packages depend on this Cargo package?
+
+Use the Rust CLI with a saved Cargo metadata v1 report from a trusted build.
+Pass the **full package ID** from that same report. A name alone can refer
+to multiple versions. This command reads stdin and never runs Cargo.
+
+```bash
+swan cargo-impact "$package_id" < cargo-metadata.json
+```
+
+The JSON response contains `changed` and an `affected` list. Each entry has
+an `id` and its minimum `distance` in dependency edges, ordered by distance
+then ID. Distance 1 means a direct dependent. A successful empty list means
+no other package in this graph depends on the target. Exit 2 means the
+answer is unavailable. Discard output on any error.
+
+The graph follows the property graph model of Spanner Graph. Each
+`resolve.nodes[].id` identifies a package within one snapshot. Each entry
+in its `dependencies` adds a directed edge from dependent to dependency.
+Walking those edges backwards includes all dependency kinds and targets
+in the supplied graph. A snapshot can omit features or platform-specific
+dependencies. Package reachability does not establish a call site, a
+failure or required tests. Record the revision, lockfile and build options
+alongside the report. Regenerate it on change. Local package IDs may
+contain absolute paths. Keep raw reports private.
+
+`rust/src/cargo_impact.rs` reads up to 32 MiB, requires a v1 resolve graph
+and rejects duplicate nodes or edges. `rust/src/impact.rs` validates links
+and walks the graph. `tests/check_impact.py` independently checks every
+package using forward relaxation. Run it with the Rust binary and Swan's
+complete metadata in the test VM. The Cargo impact workflow checks this
+and the Rust evidence bytes. The paired Rattle proof is checked separately.

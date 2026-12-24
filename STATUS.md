@@ -3708,3 +3708,33 @@ Verified in `swan-test-v4` microVM:
 - `SWAN_SERVE_BIN=build/rust/release/swan python3 -m unittest tests/test_serve_restart.py`: 3/3 passed (was 3/3 RED before fix).
 - Self-reexec switch time (`ping` -> `notifications/tools/list_changed` -> `find_symbol` on `fixtures/tiny-py`): 5-trial median `1.82 ms` (`[1.63, 1.68, 1.82, 1.87, 1.89]`, `<= 500 ms`, zero lost piped requests).
 - Limits: `tests/test_serve_restart.py` `setUp` still invokes `bin/swan map` so `swan_home()` resolves `tools/` and `.tools/` when `SWAN_SERVE_BIN` points to `build/rust/release/swan`.
+
+## 2026-12-24T06:18Z SWAN-RUNTIME-01
+
+The Rust CLI at a6f355a returned usage (2) for check-rattle on a real
+successful Cargo check of Swan. The Rust candidate now accepts that stream
+through a proved Rattle predicate. Targeted checks in a fresh swan-test-v4
+VM passed 6 malformed inputs, 3 failed reports, all 16 Boolean rows, 3 bad
+frame lengths, paired process controls and 4 invalid host statuses.
+The final test command was python3 tests/check_rattle.py with the release
+Rust Swan binary, live Cargo report and separately built Rattle executable.
+Only this narrow code check was tested. No default CLI replacement, full
+suite, trust change, release or server update.
+
+## 2026-12-24T13:42Z Cargo impact for agents
+
+Swan with only the paired check returned usage (2) for cargo-impact with its own package ID.
+The Rust CLI now reports package-level reverse distances from supplied
+metadata. Forward relaxation agreed for all 104 IDs across 214 edges
+on the locked graph and a second resolution with memchr 2.8.2. Both
+rejected the other version's ID. The reviewed lockfile remains unchanged.
+The isolated Rust binary suite passed 64 tests with 3 ignored after loading
+the tracked language map. The initial VM image lacked two map entries.
+The live Rust and paired Rattle tests passed including 16 predicate rows.
+No full multi-language suite, install, or default server change.
+
+## 2026-12-24T13:44Z Fetch pinned grammar submodules in CI
+
+The first hosted build failed to find tree_sitter/api.h. The runtime and
+several grammars are pinned submodules of the grammar package. Fetch those
+submodules and explicitly check for the header before compiling.

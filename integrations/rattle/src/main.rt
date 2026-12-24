@@ -1,0 +1,17 @@
+ghost { from native.Bool use eqb };
+#[total]
+fn clean(done:u8,success:u8,compiled:u8,errors:u8) -> bool
+    ensures { result ≡ (eqb done 1 && eqb success 1 && eqb compiled 1 && eqb errors 0) }
+{
+    (done == 1) & (success == 1) & (compiled == 1) & (errors == 0)
+}
+use std::io::Read;
+#[unconfined]
+fn main() {
+    let mut row = [0u8;4];
+    let mut input = std::io::stdin().lock();
+    if input.read_exact(&mut row).is_err() { std::process::exit(2); }
+    let mut more = [0u8;1];
+    if input.read(&mut more).ok() != Some(0) { std::process::exit(2); }
+    if clean(row[0],row[1],row[2],row[3]) { println!("1"); } else { println!("0"); }
+}
